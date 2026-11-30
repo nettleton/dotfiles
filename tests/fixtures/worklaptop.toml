@@ -23,6 +23,7 @@ destDir = "/tmp/chezmoi-render-dest"
 [data.op.urls]
   github_internal = "op://fixture/gh-internal/public key"
   gitlab_internal = "op://fixture/gl-internal/public key"
+  gitlab_iat = "op://fixture/gitlab-iat/public key"
   github_com = "op://fixture/gh-com/public key"
   gitlab_com = "op://fixture/gl-com/public key"
   work_desktop = "op://fixture/wd/public key"
