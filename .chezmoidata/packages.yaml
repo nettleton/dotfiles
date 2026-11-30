@@ -230,8 +230,8 @@ packages:
         id: 823766827
       - name: Paprika Recipe Manager 3
         id: 1303222628
-      - name: Parcel - Delivery Tracking
-        id: 639968404
+      - name: Parcel
+        id: 375589283
       - name: "Travel Planner Guide: Tripsy"
         id: 1429967544
       - name: Xcode
