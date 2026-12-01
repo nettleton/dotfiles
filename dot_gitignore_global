@@ -88,3 +88,10 @@ workspace
 ###################
 # github.com/nettleton/mailmate-export-to-project writes to <project>/docs/emails/
 **/docs/emails/
+
+# mise personal overrides (per-project env, e.g. AWS_PROFILE) #
+###################
+mise.local.toml
+.mise.local.toml
+mise.*.local.toml
+.mise.*.local.toml
