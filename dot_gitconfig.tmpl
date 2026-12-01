@@ -67,6 +67,10 @@
     insteadOf = https://insidelabs-git.{{ .work.domain }}/
 [url "git@gitlab.{{ .work.domain }}:"]
     insteadOf = https://gitlab.{{ .work.domain }}/
+# Block pushing work code to external hosts (see the script header).
+[hook "remote-guard"]
+  event = pre-push
+  command = ~/.config/git/hooks/pre-push-remote-guard
 {{- end }}
 # HTTPS github.com auth via the gh CLI's stored token. Prompt-free in
 # unattended contexts (launchd brew update fetching private taps) — unlike

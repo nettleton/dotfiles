@@ -21,6 +21,7 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 {{- end }}
 {{- if not .is_work_machine }}
 .config/fish/functions/awslogin.fish
+.config/git/hooks/pre-push-remote-guard
 .config/fish/functions/secureclient.fish
 .config/fish/functions/openconnectclient.fish
 .netrc
