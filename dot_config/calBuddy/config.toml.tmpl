@@ -73,6 +73,25 @@ target_account_type = "local"           # "local" (default) or "icloud"
 # # source_calendars = ["Calendar 1"]    # optional filter (default: all)
 # # sync_window_past_days = 7             # how far back to sync (default: 7)
 # # sync_window_future_days = 30          # how far ahead to sync (default: 30)
+
+# Family-visible mirror: work events tagged "Family" in Outlook → the shared
+# "Josh" iCloud calendar, so family can see dinners etc. without any work
+# detail. Attendees and the body (which carries the Teams join link) are
+# dropped; title and a physical location are kept. A Teams-only event whose
+# location is literally "Microsoft Teams Meeting" has that location stripped so
+# only real places show. Needs v0.11.0+ (clear_attendees + transform.strip).
+[mirrors.family]
+source_account = "work"
+source_categories = ["Family"]         # add the "Family" category in Outlook to opt in
+target_calendar = "Josh"
+target_account_type = "icloud"         # shared iCloud calendar the family can see
+
+[mirrors.family.transform]
+clear_attendees = true                 # don't expose who's invited
+clear_body = true                      # drops the Teams join link + any notes
+
+[mirrors.family.transform.strip]
+location = ["(?i)microsoft teams meeting"]  # keep physical locations only
 {{- end }}
 
 {{ if .is_personal_machine -}}
