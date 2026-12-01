@@ -1,3 +1,11 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  glab writes its own runtime state into this file (last_seen_version,
+  last_update_check_timestamp, glamour_style_auto_migrated, ...). As a plain
+  template, every apply/diff would show those lines being deleted. As a
+  modify-template, .chezmoi.stdin holds the current file: we render our
+  managed config, then carry forward any top-level key we don't manage.
+*/ -}}
 # What protocol to use when performing Git operations. Supported values: ssh, https.
 git_protocol: ssh
 # What editor glab should run when creating issues, merge requests, etc. This global config cannot be overridden by hostname.
@@ -30,7 +38,7 @@ hosts:
         # Configure host for API endpoint. Defaults to the host itself.
         api_host: insidelabs-git.{{ .work.domain }}
         # Your GitLab access token. To get one, read https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html
-        token:  {{ $url := print "op://Personal/" .work.companyname "/chezmoi_token_gitlab_internal" }}{{ onepasswordRead $url }}
+        token: {{ $url := print "op://Personal/" .work.companyname "/chezmoi_token_gitlab_internal" }}{{ onepasswordRead $url }}
     gitlab.{{ .work.domain }}:
         # What protocol to use to access the API endpoint. Supported values: http, https.
         api_protocol: https
@@ -38,4 +46,11 @@ hosts:
         api_host: gitlab.{{ .work.domain }}
         # Your GitLab access token. To get one, read https://docs.gitlab.com/ee/user/profile/personal_access_tokens.html
         token: {{ $url := print "op://Private/" .work.companyname "/chezmoi_token_gitlab-iat_internal" }}{{ onepasswordRead $url }}
-{{ end -}}
+{{- end }}
+{{- /* Preserve glab-owned top-level state (single-line scalars only). */ -}}
+{{- $managed := list "git_protocol" "editor" "browser" "glamour_style" "check_update" "display_hyperlinks" "host" "no_prompt" "hosts" }}
+{{- range regexFindAll "(?m)^[A-Za-z_][A-Za-z0-9_]*:.*$" .chezmoi.stdin -1 }}
+{{- if not (has (regexReplaceAll ":.*$" . "") $managed) }}
+{{ . }}
+{{- end }}
+{{- end }}
