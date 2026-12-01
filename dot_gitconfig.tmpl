@@ -54,6 +54,10 @@
 [rerere]
   enabled = true 
   autoupdate = true 
+[submodule]
+  # Imply --recurse-submodules for checkout/switch/pull/reset/etc. (not clone;
+  # clone has no config equivalent -- cloneRepo inits submodules itself).
+  recurse = true
 [tag]
   sort = version:refname
 {{ if .is_work_machine }}

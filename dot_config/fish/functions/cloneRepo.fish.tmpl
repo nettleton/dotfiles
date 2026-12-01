@@ -13,5 +13,8 @@ function cloneRepo -a repoUrl
   git config checkout.defaultRemote origin
   git fetch --all
   git pull origin main
+  # submodule.recurse (global gitconfig) only updates already-initialized
+  # submodules, so initialize them on first clone.
+  git submodule update --init --recursive
 
 end
