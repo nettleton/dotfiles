@@ -3,16 +3,15 @@ function cloneRepo -a repoUrl
   set repoName (string split -r -m1 "/" -f2 $repoUrl | string split -m1 "." -f1)
   echo "Using repo name $repoName"
 
-  set repoDomain (string split -f1 ":" "$repoUrl" | string split -f2 "@")
-  echo "Using repo domain $repoDomain"
-
   mkdir "$SANDBOX/$repoName"
   cd "$SANDBOX/$repoName"
 
+  # Remote must be named `origin`: Claude Code derives its OTEL vcs.* repository
+  # attributes (OTEL_METRICS_INCLUDE_REPOSITORY) from `origin` only.
   git init .
-  git remote add "$repoDomain" "$repoUrl"
-  git config checkout.defaultRemote "$repoDomain"
+  git remote add origin "$repoUrl"
+  git config checkout.defaultRemote origin
   git fetch --all
-  git pull "$repoDomain" main
+  git pull origin main
 
 end
