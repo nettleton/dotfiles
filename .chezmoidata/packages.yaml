@@ -28,6 +28,7 @@ packages:
     brews:
       - awscli
       - bat
+      - betterleaks
       - chezmoi
       - cmake
       - curl

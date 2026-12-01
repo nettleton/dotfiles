@@ -1,0 +1,2 @@
+# Renamed to pre-push-guard (now runs on every machine).
+.config/git/hooks/pre-push-remote-guard

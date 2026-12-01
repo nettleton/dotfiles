@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Global pre-push guard, wired up as hook.push-guard in ~/.gitconfig (git's
+# config-based hooks run alongside any repo-local pre-push hook).
+#
+# 1. Secret scan (every machine): betterleaks over the commits being pushed.
+# 2. Remote guard (work machines): refuse a push to a host outside the work
+#    domain when the repo has any work-host remote (url or pushurl), or a
+#    pushed commit has a work-domain author/committer email.
+#
+# Overrides (one push):  SKIP_SECRET_SCAN=1 / ALLOW_EXTERNAL_PUSH=1 git push ...
+#                        git push --no-verify   (skips every pre-push hook)
+# False positive:        add a `betterleaks:allow` comment on the line, or its
+#                        fingerprint to .betterleaksignore at the repo root
+# Disable for a repo:    git config hook.push-guard.enabled false
+set -uo pipefail
+
+domain={{ .work.domain | quote }}
+remote="${1:-}" url="${2:-}"
+
+# Host part of a git URL; prints nothing for local paths.
+host_of() {
+  local u="$1"
+  case "$u" in
+    file://*) ;;
+    *://*) u="${u#*://}"; u="${u%%/*}"; u="${u##*@}"; printf '%s\n' "${u%%:*}" ;;
+    /*|./*|../*) ;;
+    *:*) u="${u%%:*}"; [[ "$u" == */* ]] || printf '%s\n' "${u##*@}" ;;
+  esac
+}
+is_internal() {
+  [[ -n "$domain" ]] || return 1
+  local h
+  h=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  [[ "$h" == "$domain" || "$h" == *."$domain" ]]
+}
+
+# git rev-list/log range for each pushed ref (skipping deletions): what the
+# remote doesn't have yet.
+ranges=()
+while read -r _lref lsha _rref rsha; do
+  [[ "$lsha" =~ ^0+$ ]] && continue
+  if [[ "$rsha" =~ ^0+$ ]] || ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    ranges+=("$lsha --not --remotes=$remote")
+  else
+    ranges+=("$rsha..$lsha")
+  fi
+done
+[[ ${#ranges[@]} -eq 0 ]] && exit 0
+
+failed=0
+
+# ---- 1. secret scan ---------------------------------------------------------
+if [[ "${SKIP_SECRET_SCAN:-}" != 1 ]]; then
+  if command -v betterleaks >/dev/null 2>&1; then
+    for r in "${ranges[@]}"; do
+      if ! out=$(betterleaks git --no-banner --no-color --redact --verbose \
+          --log-level error --log-opts "$r" . 2>&1); then
+        {
+          echo "push-guard: betterleaks found possible secrets in commits being pushed:"
+          printf '%s\n' "$out" | sed 's/^/  /'
+          echo "False positive? Add a 'betterleaks:allow' comment or a .betterleaksignore entry."
+          echo "To push anyway: SKIP_SECRET_SCAN=1 git push ..."
+        } >&2
+        failed=1
+        break
+      fi
+    done
+  else
+    echo "push-guard: betterleaks not installed; secret scan skipped" >&2
+  fi
+fi
+
+# ---- 2. remote guard (work machines) ----------------------------------------
+target=$(host_of "$url")
+if [[ -n "$domain" && -n "$target" && "${ALLOW_EXTERNAL_PUSH:-}" != 1 ]] \
+    && ! is_internal "$target"; then
+  reasons=()
+  while read -r key val; do
+    h=$(host_of "$val")
+    [[ -n "$h" ]] && is_internal "$h" && reasons+=("remote ${key#remote.} = $val")
+  done < <(git config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
+
+  for r in "${ranges[@]}"; do
+    # shellcheck disable=SC2086 # $r is a pre-split rev range
+    while read -r sha ae ce; do
+      for e in "$ae" "$ce"; do
+        if is_internal "${e##*@}"; then
+          reasons+=("commit $sha by $e")
+          break
+        fi
+      done
+    done < <(git log --format='%h %ae %ce' $r 2>/dev/null)
+  done
+
+  if [[ ${#reasons[@]} -gt 0 ]]; then
+    {
+      echo "push-guard: refusing to push to external host '$target' ($remote):"
+      printf '  %s\n' "${reasons[@]:0:10}"
+      [[ ${#reasons[@]} -gt 10 ]] && echo "  ... and $(( ${#reasons[@]} - 10 )) more"
+      echo "If this is intended: ALLOW_EXTERNAL_PUSH=1 git push ..."
+    } >&2
+    failed=1
+  fi
+fi
+
+exit "$failed"
