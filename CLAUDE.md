@@ -116,7 +116,6 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
 - `05-07` — Conditional app restarts (Dock/Finder unconditional, others prompted)
 
 **`99-*` End of apply**
-- `run_after_99-00_fix-permissions` — chmod ~/.netrc (every apply)
 - `run_onchange_after_99-01_load-brew-update-agent` — bootstraps/reloads the
   `io.nettleton.brew-update` LaunchAgent (daily gated brew updater, 10:00,
   `daily_update.sh --upgrade-capped`) whenever its chezmoi-managed plist changes
