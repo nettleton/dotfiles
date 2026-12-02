@@ -5,9 +5,11 @@
 #
 # Managed by chezmoi (dot_claude/executable_statusline.sh -> ~/.claude/
 # statusline.sh, 0755). The statusLine config that points here lives in
-# dot_claude/private_settings.json. Personal machines only: work machines'
-# ~/.claude/settings.json is owned by the corporate devai tool and is
-# chezmoi-ignored, so this never takes effect there.
+# .chezmoitemplates/claude/settings.json. Personal machines only: work
+# machines' ~/.claude/settings.json is owned by the corporate devai tool and
+# chezmoi only merges the code-session hooks into it
+# (dot_claude/modify_private_settings.json.tmpl), so this never takes effect
+# there.
 #
 # context_window.used_percentage is input-tokens-only and is null before the
 # first API response and again after /compact until the next call, so we

@@ -78,8 +78,13 @@ nvim --server "$CODING_SESSION_NVIM_SOCK" --remote-send ':edit '
 
 ## Tab Title
 
-The tab is titled "Coding Session: <dirname>". This is set statically when the
-session is created.
+The tab is titled "Coding Session: <dirname>" when the session is created.
+While the agent runs, the Claude Code hook `~/.claude/hooks/code-session-state.py`
+appends a state glyph: "Coding Session: <dirname> ⏳" (working), "✋" (needs
+input) or "✓" (idle). Anything that finds a session by its title must match the
+"Coding Session: " prefix, not the exact title. The same hook writes the state
+to `~/.cache/code-session/state/<agent kitty window id>.json`, which the Alfred
+`cs` filter and `csx` read.
 
 ## Multiple Sessions
 

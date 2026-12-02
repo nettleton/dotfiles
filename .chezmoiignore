@@ -28,11 +28,6 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 .config/uv/uv.toml
 .claude/skills/teamcity
 {{- end }}
-{{- if .is_work_machine }}
-# Owned by the corporate devai tool on work machines (gateway env, hooks,
-# policy permissions); chezmoi managing it too just thrashes.
-.claude/settings.json
-{{- end }}
 {{- if or .is_wife_machine .is_child_machine }}
 # MailMate is only used on the primary user's personal/work machines; its
 # bundle config has no purpose on the wife/child machines.

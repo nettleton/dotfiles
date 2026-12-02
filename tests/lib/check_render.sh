@@ -97,5 +97,8 @@ assert_managed work     ".netrc" yes
 assert_managed personal ".netrc" no
 assert_managed personal ".config/swiftbar/solaredge.15m.py" yes
 assert_managed work     ".config/swiftbar/solaredge.15m.py" no
+# modify_ script: whole file on personal, hooks-only merge into devai's file on work
+assert_managed personal ".claude/settings.json" yes
+assert_managed work     ".claude/settings.json" yes
 
 summary_exit
