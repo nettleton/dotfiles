@@ -37,7 +37,22 @@ jobs:
           fetch-depth: 0 # AUDIT_BASE diffing needs history
       - name: Install chezmoi + fish
         run: |
-          sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"
+          # Retry the installer fetch: get.chezmoi.io occasionally returns a
+          # transient CDN edge error (observed: HTTP 618) that otherwise reds
+          # the whole run before any test executes. Download to a file, then
+          # invoke via `sh -c "$(cat …)"` so -b lands in the same arg position
+          # as the canonical `sh -c "$(curl …)" -- -b DIR` one-liner.
+          n=0
+          until curl -fsLS get.chezmoi.io -o /tmp/install-chezmoi.sh; do
+            n=$((n + 1))
+            if [ "$n" -ge 3 ]; then
+              echo "::error::chezmoi installer fetch failed after $n attempts" >&2
+              exit 1
+            fi
+            echo "installer fetch failed (attempt $n); retrying in $((n * 5))s" >&2
+            sleep $((n * 5))
+          done
+          sh -c "$(cat /tmp/install-chezmoi.sh)" -- -b "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           sudo apt-get update -q
           sudo apt-get install -y -q fish
