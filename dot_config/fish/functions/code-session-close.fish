@@ -122,12 +122,31 @@ for w in tab.get("windows", []):
     end
 
     # 3 (gated first, before anything is torn down). The agent is fine to close when
-    # idle; only warn if it's actively working. Both claude and codex show an
-    # "esc to interrupt" hint on screen while a turn is in flight.
+    # idle; only warn if it's actively working. Busy means either:
+    #  - the code-session-state hook (~/.claude/hooks/code-session-state.py) says
+    #    "working" for that window, or
+    #  - the screen shows a turn in flight: Claude Code's spinner line
+    #    ("✳ Ionizing… (16s · ↓ 228 tokens)", "⎿ Running… (14s"), its
+    #    "ctrl+b to run in background" hint, or codex's "esc to interrupt".
+    #    (Claude Code no longer prints "esc to interrupt"; a finished turn's
+    #    "✻ Worked for 5s" has no ellipsis, so it doesn't match.)
+    # Same test as the Alfred `cs` filter's BUSY_RE.
+    set -l busy_re '(?i)esc to interrupt|^\s*[^\w\s]\s+\w[\w\' -]*…\s*\(\d|ctrl\+b to run in background'
     for w in $job_windows
         set -l p (string split '|' -- $w)
+        # The hook's file only counts if this kitty instance wrote it (window ids
+        # restart when kitty restarts).
+        set -l hook_busy 0
+        set -l state_file ~/.cache/code-session/state/$p[1].json
+        if test -f $state_file
+            set -l st (string collect <$state_file)
+            if string match -qr '"state":\s*"working"' -- $st
+                and string match -q "*\"kitty_pid\": \"$KITTY_PID\"*" -- $st
+                set hook_busy 1
+            end
+        end
         set -l screen (kitty @ get-text --match id:$p[1] --extent screen 2>/dev/null)
-        if string match -qr -- '(?i)esc to interrupt' $screen
+        if test $hook_busy -eq 1; or string match -qr -- $busy_re $screen
             set -l who (test "$p[2]" != "-"; and echo $p[2]; or echo "the agent")
             read -l -P "$who appears to be working. Close anyway? [y/N]: " ans
             if not string match -qr '^[yY]' -- "$ans"

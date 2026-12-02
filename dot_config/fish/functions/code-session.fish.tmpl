@@ -203,18 +203,30 @@ for osw in data:
     set -l tab_id $tab_info[2]
     set -l nvim_sock "/tmp/nvim-$os_window_id-$tab_id.sock"
 
-    # Set layout to splits
-    kitty @ goto-layout --match id:$my_window_id splits
+    # Every kitty call below targets this tab and these windows explicitly, never
+    # "the active tab/window": several tabs can be building at once (or you may
+    # switch tabs mid-build), and an untargeted split would land in whichever tab
+    # has focus. Tab matches use window_id: (the tab containing that window);
+    # --next-to picks the window to split. --keep-focus leaves focus where it is,
+    # so the agent pane stays active here and a background build doesn't steal
+    # focus from the tab you're in.
+    kitty @ goto-layout --match window_id:$my_window_id splits
 
     # Launch nvim (right side) via interactive login shell so the window stays open after nvim exits
-    set -l nvim_window_id (kitty @ launch --location=vsplit --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=nvim --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id fish -l -i -C "nvim --listen $nvim_sock")
+    set -l nvim_window_id (kitty @ launch --match window_id:$my_window_id --next-to id:$my_window_id --location=vsplit --keep-focus --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=nvim --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id fish -l -i -C "nvim --listen $nvim_sock")
 
-    # Launch terminal (below nvim) — hsplit the now-focused nvim window, then refocus agent
-    set -l terminal_window_id (kitty @ launch --location=hsplit --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=terminal --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id)
-    kitty @ focus-window --match id:$my_window_id
+    # Launch terminal (below nvim): hsplit the nvim window
+    set -l terminal_window_id (kitty @ launch --match window_id:$my_window_id --next-to id:$nvim_window_id --location=hsplit --keep-focus --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=terminal --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id)
+
+    # Leave the agent pane active in this tab. In a background tab the newest
+    # split ends up active, and focus-window would also switch to the tab, so
+    # it's only used when this tab is in front; otherwise `nth_window 0` (the
+    # agent is the tab's first window) sets it without switching tabs.
+    kitty @ focus-window --match "id:$my_window_id and state:parent_focused" 2>/dev/null
+    or kitty @ action --match id:$my_window_id nth_window 0 >/dev/null 2>&1
 
     # Set tab title — basename is unique for worktrees (<repo>-<slug>)
-    kitty @ set-tab-title --match id:$my_window_id "Coding Session: "(basename "$dir")
+    kitty @ set-tab-title --match window_id:$my_window_id "Coding Session: "(basename "$dir")
 
     # Export session variables into this shell before exec
     set -gx CODING_SESSION_NVIM_SOCK "$nvim_sock"
