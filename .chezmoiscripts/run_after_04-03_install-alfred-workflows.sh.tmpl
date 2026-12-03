@@ -9,6 +9,12 @@
 # every Mac, whether or not that Mac has the clone. Git history is the record
 # of what was deployed.
 #
+# Runs on every `chezmoi apply` (run_after_, not run_onchange_): the clones
+# are deploy mirrors, and development happens in other checkouts, so the only
+# way to see a push is to fetch. Fetches run in parallel over HTTPS through
+# the gh credential helper (like nettleton/tap), so there is no 1Password
+# prompt; offline, the clones are used as they are. Silent when nothing changed.
+#
 # Before touching a workflow folder, the script hashes its contents as a git
 # tree (ignoring Alfred's per-user prefs.plist and .DS_Store) and looks it up:
 #   - same as HEAD               -> nothing to do
@@ -18,29 +24,19 @@
 #     (edited in Alfred)            edits back into the clone
 # Only HEAD's committed files are deployed; uncommitted edits in the clone are
 # not. prefs.plist and anything git doesn't track are never deleted.
-#
-# Clones over SSH, like the MailMate bundles (04-02): this only runs during an
-# interactive `chezmoi apply`, so a 1Password agent prompt is fine. Re-runs
-# when the list changes or a clone's HEAD moves (below), so committing in a
-# clone and running `chezmoi apply` deploys it.
-{{- $root := joinPath .chezmoi.homeDir ".local/share/alfred/workflows" }}
-{{- range .packages.alfred }}
-{{-   $dir := joinPath $root (base .) }}
-{{-   if stat (joinPath $dir ".git") }}
-# HEAD {{ base . }} {{ output "sh" "-c" "git -C \"$1\" rev-parse -q --verify HEAD || true" "sh" $dir | trim }}
-{{-   end }}
-{{- end }}
 set -euo pipefail
 shopt -s nullglob
 
 SRC_ROOT="$HOME/.local/share/alfred/workflows"
 ALFRED_JSON="$HOME/Library/Application Support/Alfred/prefs.json"
-SELF=".chezmoiscripts/run_onchange_after_04-03_install-alfred-workflows.sh.tmpl"
+SELF=".chezmoiscripts/run_after_04-03_install-alfred-workflows.sh.tmpl"
+export GIT_TERMINAL_PROMPT=0
+# Give up on a stalled transfer instead of hanging the apply.
+GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15)
 
 apps=(/Applications/Alfred*.app)
 if [ ${#apps[@]} -eq 0 ]; then
-  echo "Alfred not installed; skipping workflow install"
-  exit 0
+  exit 0 # Alfred not installed
 fi
 
 # The preferences folder Alfred is using: the sync folder if one is set,
@@ -52,7 +48,7 @@ fi
 [ -n "$prefs" ] || prefs="$HOME/Library/Application Support/Alfred/Alfred.alfredpreferences"
 WF_DIR="$prefs/workflows"
 if [ ! -d "$WF_DIR" ]; then
-  echo "Alfred workflows folder not found ($WF_DIR); skipping."
+  echo "alfred: workflows folder not found ($WF_DIR); skipping."
   echo "  Open Alfred (and set its sync folder) first, then re-run:"
   echo "  chezmoi execute-template < \"\$(chezmoi source-path)/$SELF\" | bash"
   exit 0
@@ -123,6 +119,26 @@ deploy() { # <clone> <dest> [<from>]
   fi
 }
 
+# Fetch every existing clone in parallel. Clones made over SSH by the first
+# version of this script are switched to HTTPS; other remotes are left alone.
+fetch_pids=()
+fetch_repos=()
+for spec in ${repos[@]+"${repos[@]}"}; do
+  repo="${spec##*/}" host="${spec%%/*}" path="${spec#*/}"
+  clone="$SRC_ROOT/$repo"
+  [ -d "$clone/.git" ] || continue
+  if [ "$(git -C "$clone" remote get-url origin 2>/dev/null || true)" = "git@${host}:${path}.git" ]; then
+    git -C "$clone" remote set-url origin "https://${host}/${path}.git"
+  fi
+  git "${GIT_NET[@]}" -C "$clone" fetch --quiet origin >"$tmp/fetch-$repo.log" 2>&1 &
+  fetch_pids+=($!)
+  fetch_repos+=("$repo")
+done
+fetch_failed=" "
+for i in ${fetch_pids[@]+"${!fetch_pids[@]}"}; do
+  wait "${fetch_pids[$i]}" || fetch_failed="$fetch_failed${fetch_repos[$i]} "
+done
+
 for spec in ${repos[@]+"${repos[@]}"}; do
   repo="${spec##*/}"
   host="${spec%%/*}"
@@ -130,50 +146,57 @@ for spec in ${repos[@]+"${repos[@]}"}; do
   name="${repo#alfred-}"
   clone="$SRC_ROOT/$repo"
   dest="$WF_DIR/$name"
-  url="git@${host}:${path}.git"
 
   if [ -d "$clone/.git" ]; then
-    echo "updating $repo"
-    git -C "$clone" pull --ff-only --quiet || echo "  warning: pull failed for $repo (using the clone as is)"
+    case "$fetch_failed" in
+    *" $repo "*)
+      echo "alfred: warning: fetch failed for $repo; using the clone as it is"
+      sed -n '1s/^/  /p' "$tmp/fetch-$repo.log"
+      ;;
+    *)
+      if git -C "$clone" rev-parse -q --verify '@{u}' >/dev/null 2>&1 &&
+        ! git -C "$clone" merge --ff-only --quiet '@{u}' >/dev/null 2>&1; then
+        echo "alfred: warning: $repo can't fast-forward to $(git -C "$clone" rev-parse --abbrev-ref '@{u}'); using the clone as it is"
+        printf '  Check it with: git -C %q status\n' "$clone"
+      fi
+      ;;
+    esac
   else
-    echo "cloning $repo"
-    if ! git clone --quiet "$url" "$clone"; then
-      echo "  warning: clone failed for $repo; skipping"
+    echo "alfred: cloning $repo"
+    if ! git "${GIT_NET[@]}" clone --quiet "https://${host}/${path}.git" "$clone"; then
+      echo "alfred: warning: clone failed for $repo; skipping"
       continue
     fi
   fi
 
   ensure_excludes "$clone"
   if ! git -C "$clone" cat-file -e HEAD:info.plist 2>/dev/null; then
-    echo "  warning: $repo has no committed info.plist at its root; skipping"
+    echo "alfred: warning: $repo has no committed info.plist at its root; skipping"
     continue
   fi
   head=$(git -C "$clone" rev-parse HEAD)
   head_tree=$(git -C "$clone" rev-parse 'HEAD^{tree}')
 
   if [ ! -e "$dest" ]; then
-    echo "  installing workflows/$name (${head:0:7})"
-    deploy "$clone" "$dest" || { echo "  warning: install failed for workflows/$name"; continue; }
+    echo "alfred: installing workflows/$name (${head:0:7})"
+    deploy "$clone" "$dest" || { echo "alfred: warning: install failed for workflows/$name"; continue; }
   else
     if ! tree=$(live_tree "$clone" "$dest"); then
-      echo "  warning: could not read workflows/$name; skipping"
+      echo "alfred: warning: could not read workflows/$name; skipping"
       continue
     fi
-    if [ "$tree" = "$head_tree" ]; then
-      echo "  workflows/$name is up to date (${head:0:7})"
-      continue
-    fi
+    [ "$tree" != "$head_tree" ] || continue # up to date
     from=$(find_commit "$clone" "$tree" HEAD)
     if [ -n "$from" ]; then
-      echo "  updating workflows/$name (${from:0:7} -> ${head:0:7})"
-      deploy "$clone" "$dest" "$from" || { echo "  warning: update failed for workflows/$name"; continue; }
+      echo "alfred: updating workflows/$name (${from:0:7} -> ${head:0:7})"
+      deploy "$clone" "$dest" "$from" || { echo "alfred: warning: update failed for workflows/$name"; continue; }
     else
       other=$(find_commit "$clone" "$tree" --all)
-      echo "  warning: workflows/$name does not match HEAD's history; left it alone."
+      echo "alfred: warning: workflows/$name does not match HEAD's history; left it alone."
       if [ -n "$other" ]; then
         echo "  It matches ${other:0:7}, which HEAD doesn't contain. Pull or switch branches in the clone, then re-run."
       else
-        echo "  It was probably edited in Alfred (or the clone is behind; if the pull failed, fix that first)."
+        echo "  It was probably edited in Alfred (or the clone is behind; if the fetch failed, fix that first)."
         echo "  To keep the edits, copy them into the clone, review, commit and push:"
         printf '    rsync -a --delete --exclude=.git --exclude=prefs.plist --exclude=.DS_Store %q %q\n' "$dest/" "$clone/"
         printf '    git -C %q status\n' "$clone"
@@ -184,7 +207,7 @@ for spec in ${repos[@]+"${repos[@]}"}; do
   fi
 
   if [ "$(live_tree "$clone" "$dest" || true)" != "$head_tree" ]; then
-    echo "  warning: workflows/$name still differs from HEAD after deploying; check it by hand"
+    echo "alfred: warning: workflows/$name still differs from HEAD after deploying; check it by hand"
   fi
 done
 
