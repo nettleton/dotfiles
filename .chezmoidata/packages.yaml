@@ -270,7 +270,10 @@ packages:
   # them into the clone. Not installed on the wife/child machines.
   # Update: push from any checkout, then `chezmoi apply`.
   alfred:
+    - github.com/nettleton/alfred-browser-utils
     - github.com/nettleton/alfred-chrome-incognito
+    - github.com/nettleton/alfred-lock-screen
+    - github.com/nettleton/alfred-music
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
   # fetched over HTTPS via the gh credential helper) holding plugin folders
   # (<folder>/plugin.json, script.js, ...) and/or templates/*.md. Cloned to
