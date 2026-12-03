@@ -14,7 +14,7 @@ There are **three different idioms** used to guard code by machine type, scatter
 |---|---|---|
 | `contains .chezmoi.username .targetname` | "is this a work machine?" | config.fish, pip.conf, npmrc, netrc, uv.toml, kitty.conf, chezmoiignore, run_once_04, run_once_05, run_once_90 |
 | `eq .targetname "starship"` | "is this my personal desktop?" | config.fish, calBuddy/config.toml, run_once_04, ssh/config |
-| `not (or (eq .targetname "nessie") (eq .targetname "cooper"))` | "is this a work machine?" (inverse) | ssh keys, gitconfigs, notes.kittysession, getCalendarEvents.js, run_once_04 |
+| `not (or (eq .targetname "nessie") (eq .targetname "cooper"))` | "is this a work machine?" (inverse) | ssh keys, gitconfigs, notes.kittysession, run_once_04 |
 
 The third idiom is the most fragile — it's an open-coded denylist that must be updated every time a personal machine is added. It's also logically equivalent to `contains .chezmoi.username .targetname` in some but not all contexts (e.g., "cooper" doesn't contain the work username).
 

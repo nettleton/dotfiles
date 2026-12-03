@@ -11,7 +11,10 @@
       "variables": {
         "videoconferenceUrls": {{ e.meetingUrl | json }},
         "referenceUrls": {{ e.referenceUrls | join:"!" | json }},
-        "noteType": "existing",
+        "eventStart": {{ e.startISO8601 | json }},
+        "eventId": {{ e.id | json }},
+        "eventProvider": {{ e.provider | json }},
+        "openNote": "true",
         "lightsOn": [[ if .is_personal_machine ]]true[[ else ]]false[[ end ]],
         "joinVideo": true
       },
@@ -22,7 +25,11 @@
             "lightsOn": false,
             "joinVideo": true,
             "videoconferenceUrls": {{ e.meetingUrl | json }},
-            "referenceUrls": {{ e.referenceUrls | join:"!" | json }}
+            "referenceUrls": {{ e.referenceUrls | join:"!" | json }},
+            "eventStart": {{ e.startISO8601 | json }},
+            "eventId": {{ e.id | json }},
+            "eventProvider": {{ e.provider | json }},
+            "openNote": "false"
           }
         },
         "alt": {
@@ -31,7 +38,11 @@
             "lightsOn": false,
             "joinVideo": false,
             "videoconferenceUrls": {{ e.meetingUrl | json }},
-            "referenceUrls": {{ e.referenceUrls | join:"!" | json }}
+            "referenceUrls": {{ e.referenceUrls | join:"!" | json }},
+            "eventStart": {{ e.startISO8601 | json }},
+            "eventId": {{ e.id | json }},
+            "eventProvider": {{ e.provider | json }},
+            "openNote": "false"
           }
         }
       }
