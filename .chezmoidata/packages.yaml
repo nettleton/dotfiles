@@ -272,14 +272,16 @@ packages:
   alfred:
     - github.com/nettleton/alfred-chrome-incognito
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
-  # cloned over SSH) holding plugin folders (<folder>/plugin.json, script.js,
-  # ...) and/or templates/*.md. Cloned to ~/.local/share/noteplan/plugins/<name>;
-  # run_onchange_after_04-04_install-noteplan-plugins installs HEAD's committed
-  # versions with ~/.local/bin/noteplan-plugins, through NotePlan's own MCP
-  # server (NotePlan 3.22+; its sandboxed Plugins folder can't take symlinks).
+  # fetched over HTTPS via the gh credential helper) holding plugin folders
+  # (<folder>/plugin.json, script.js, ...) and/or templates/*.md. Cloned to
+  # ~/.local/share/noteplan/plugins/<name> (a deploy mirror, not a dev
+  # checkout); run_after_04-04_install-noteplan-plugins fetches on every apply
+  # and, when HEAD moved, installs HEAD's committed versions with
+  # ~/.local/bin/noteplan-plugins, through NotePlan's own MCP server (NotePlan
+  # 3.22+; its sandboxed Plugins folder can't take symlinks).
   # NotePlan syncs installed plugins and template notes to the other devices.
   # Edits made in NotePlan are never overwritten: the helper prints how to pull
   # them into the clone. Not installed on the wife/child machines.
-  # Update: commit in the clone (or edit this list), then `chezmoi apply`.
+  # Update: push from any checkout, then `chezmoi apply`.
   noteplan:
     - github.com/nettleton/noteplan-meeting-notes

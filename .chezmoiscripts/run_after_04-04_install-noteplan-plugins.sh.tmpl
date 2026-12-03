@@ -1,0 +1,135 @@
+{{- if and (eq .chezmoi.os "darwin") (not (or .is_wife_machine .is_child_machine)) -}}
+#!/bin/bash
+# Install/update NotePlan plugins and templates declared in
+# .chezmoidata/packages.yaml (noteplan:).
+#
+# Each repo is cloned to ~/.local/share/noteplan/plugins/<repo>. Then
+# ~/.local/bin/noteplan-plugins installs HEAD's committed plugin folders
+# (<folder>/plugin.json, ...) and templates/*.md (as @Templates/<name>.md notes).
+# It writes through NotePlan's own MCP server (`NotePlan mcp-server`, 3.22+),
+# because NotePlan is sandboxed: its Plugins folder sits in its container,
+# which needs Full Disk Access and doesn't follow symlinks. NotePlan's sync
+# carries the installed plugin and the template notes to the other devices.
+#
+# Like the Alfred workflows (04-03), git history is the record of what was
+# installed. The helper looks up NotePlan's copy of each plugin file and
+# template in the clone:
+#   - same as HEAD               -> nothing to do
+#   - a version from HEAD's       -> write HEAD's version (plugin.json key by
+#     history                       key), then reload NotePlan's plugins
+#   - anything else (edited in   -> leave that plugin or template alone and
+#     NotePlan, or clone behind)    print how to pull the edits into the clone
+# Content decides, not plugin.version. Plugins, files and templates dropped
+# from a repo, and repos dropped from the list, stay installed.
+#
+# Runs on every `chezmoi apply` (run_after_, not run_onchange_): the clones
+# are deploy mirrors, and development happens in other checkouts, so the only
+# way to see a push is to fetch. Fetches run in parallel over HTTPS through
+# the gh credential helper (like nettleton/tap), so there is no 1Password
+# prompt; offline, the clones are used as they are. The helper starts
+# NotePlan's MCP server, so it runs only when a clone's HEAD differs from the
+# last one it installed cleanly (recorded in <clone>/.git/noteplan-installed);
+# after a failure, or an edit it left alone, it runs again on the next apply.
+# Silent when nothing changed.
+set -euo pipefail
+shopt -s nullglob
+
+SRC_ROOT="$HOME/.local/share/noteplan/plugins"
+HELPER="$HOME/.local/bin/noteplan-plugins"
+STATE="noteplan-installed" # in each clone's .git/: the HEAD last installed cleanly
+export GIT_TERMINAL_PROMPT=0
+# Give up on a stalled transfer instead of hanging the apply.
+GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15)
+
+apps=(/Applications/NotePlan*.app /Applications/Setapp/NotePlan*.app)
+if [ ${#apps[@]} -eq 0 ]; then
+  exit 0 # NotePlan not installed
+fi
+if [ ! -x "$HELPER" ]; then
+  echo "noteplan: warning: $HELPER is missing; skipping plugin install"
+  exit 0
+fi
+
+# Declared plugin repos (host/owner/name).
+repos=(
+{{- range .packages.noteplan }}
+  "{{ . }}"
+{{- end }}
+)
+
+mkdir -p "$SRC_ROOT"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Fetch every existing clone in parallel. Clones made over SSH by the first
+# version of this script are switched to HTTPS; other remotes are left alone.
+fetch_pids=()
+fetch_repos=()
+for spec in ${repos[@]+"${repos[@]}"}; do
+  repo="${spec##*/}" host="${spec%%/*}" path="${spec#*/}"
+  clone="$SRC_ROOT/$repo"
+  [ -d "$clone/.git" ] || continue
+  if [ "$(git -C "$clone" remote get-url origin 2>/dev/null || true)" = "git@${host}:${path}.git" ]; then
+    git -C "$clone" remote set-url origin "https://${host}/${path}.git"
+  fi
+  git "${GIT_NET[@]}" -C "$clone" fetch --quiet origin >"$tmp/fetch-$repo.log" 2>&1 &
+  fetch_pids+=($!)
+  fetch_repos+=("$repo")
+done
+fetch_failed=" "
+for i in ${fetch_pids[@]+"${!fetch_pids[@]}"}; do
+  wait "${fetch_pids[$i]}" || fetch_failed="$fetch_failed${fetch_repos[$i]} "
+done
+
+for spec in ${repos[@]+"${repos[@]}"}; do
+  repo="${spec##*/}"
+  host="${spec%%/*}"
+  path="${spec#*/}"
+  clone="$SRC_ROOT/$repo"
+
+  if [ -d "$clone/.git" ]; then
+    case "$fetch_failed" in
+    *" $repo "*)
+      echo "noteplan: warning: fetch failed for $repo; using the clone as it is"
+      sed -n '1s/^/  /p' "$tmp/fetch-$repo.log"
+      ;;
+    *)
+      if git -C "$clone" rev-parse -q --verify '@{u}' >/dev/null 2>&1 &&
+        ! git -C "$clone" merge --ff-only --quiet '@{u}' >/dev/null 2>&1; then
+        echo "noteplan: warning: $repo can't fast-forward to $(git -C "$clone" rev-parse --abbrev-ref '@{u}'); using the clone as it is"
+        printf '  Check it with: git -C %q status\n' "$clone"
+      fi
+      ;;
+    esac
+  else
+    echo "noteplan: cloning $repo"
+    if ! git "${GIT_NET[@]}" clone --quiet "https://${host}/${path}.git" "$clone"; then
+      echo "noteplan: warning: clone failed for $repo; skipping"
+      continue
+    fi
+  fi
+
+  if ! head=$(git -C "$clone" rev-parse -q --verify HEAD); then
+    echo "noteplan: warning: $repo has no commits; skipping"
+    continue
+  fi
+  state="$clone/.git/$STATE"
+  last=$(cat "$state" 2>/dev/null || true)
+  [ "$last" != "$head" ] || continue # installed already
+
+  echo "noteplan: installing $repo (${last:+${last:0:7} -> }${head:0:7})"
+  # 1 = something was left alone, 3 = NotePlan unusable (e.g. too old); the
+  # helper said why. Only a clean install is recorded, so the rest retry.
+  rc=0
+  "$HELPER" install "$clone" || rc=$?
+  case $rc in
+  0) echo "$head" >"$state" ;;
+  1) ;;
+  3) break ;;
+  *) printf '  warning: install failed for %s; the next apply retries it (or run: noteplan-plugins install %q)\n' "$repo" "$clone" ;;
+  esac
+done
+
+exit 0
+{{ end -}}
