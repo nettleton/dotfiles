@@ -272,6 +272,7 @@ packages:
   alfred:
     - github.com/nettleton/alfred-browser-utils
     - github.com/nettleton/alfred-chrome-incognito
+    - github.com/nettleton/alfred-kitty
     - github.com/nettleton/alfred-lock-screen
     - github.com/nettleton/alfred-music
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
