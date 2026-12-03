@@ -1,0 +1,90 @@
+{{- if and (eq .chezmoi.os "darwin") (not (or .is_wife_machine .is_child_machine)) -}}
+#!/bin/bash
+# Install/update NotePlan plugins and templates declared in
+# .chezmoidata/packages.yaml (noteplan:).
+#
+# Each repo is cloned to ~/.local/share/noteplan/plugins/<repo>. Then
+# ~/.local/bin/noteplan-plugins installs HEAD's committed plugin folders
+# (<folder>/plugin.json, ...) and templates/*.md (as @Templates/<name>.md notes).
+# It writes through NotePlan's own MCP server (`NotePlan mcp-server`, 3.22+),
+# because NotePlan is sandboxed: its Plugins folder sits in its container,
+# which needs Full Disk Access and doesn't follow symlinks. NotePlan's sync
+# carries the installed plugin and the template notes to the other devices.
+#
+# Like the Alfred workflows (04-03), git history is the record of what was
+# installed. The helper looks up NotePlan's copy of each plugin file and
+# template in the clone:
+#   - same as HEAD               -> nothing to do
+#   - a version from HEAD's       -> write HEAD's version (plugin.json key by
+#     history                       key), then reload NotePlan's plugins
+#   - anything else (edited in   -> leave that plugin or template alone and
+#     NotePlan, or clone behind)    print how to pull the edits into the clone
+# Content decides, not plugin.version. Plugins, files and templates dropped
+# from a repo, and repos dropped from the list, stay installed.
+#
+# Clones over SSH, like 04-02 and 04-03: this only runs during an interactive
+# `chezmoi apply`, so a 1Password agent prompt is fine. Re-runs when the list
+# changes or a clone's HEAD moves (below), so committing in a clone and
+# running `chezmoi apply` installs it.
+{{- $root := joinPath .chezmoi.homeDir ".local/share/noteplan/plugins" }}
+{{- range .packages.noteplan }}
+{{-   $dir := joinPath $root (base .) }}
+{{-   if stat (joinPath $dir ".git") }}
+# HEAD {{ base . }} {{ output "sh" "-c" "git -C \"$1\" rev-parse -q --verify HEAD || true" "sh" $dir | trim }}
+{{-   end }}
+{{- end }}
+set -euo pipefail
+shopt -s nullglob
+
+SRC_ROOT="$HOME/.local/share/noteplan/plugins"
+HELPER="$HOME/.local/bin/noteplan-plugins"
+
+apps=(/Applications/NotePlan*.app /Applications/Setapp/NotePlan*.app)
+if [ ${#apps[@]} -eq 0 ]; then
+  echo "NotePlan not installed; skipping plugin install"
+  exit 0
+fi
+if [ ! -x "$HELPER" ]; then
+  echo "warning: $HELPER is missing; skipping NotePlan plugin install"
+  exit 0
+fi
+
+# Declared plugin repos (host/owner/name).
+repos=(
+{{- range .packages.noteplan }}
+  "{{ . }}"
+{{- end }}
+)
+
+mkdir -p "$SRC_ROOT"
+
+for spec in ${repos[@]+"${repos[@]}"}; do
+  repo="${spec##*/}"
+  host="${spec%%/*}"
+  path="${spec#*/}"
+  clone="$SRC_ROOT/$repo"
+  url="git@${host}:${path}.git"
+
+  if [ -d "$clone/.git" ]; then
+    echo "updating $repo"
+    git -C "$clone" pull --ff-only --quiet || echo "  warning: pull failed for $repo (using the clone as is)"
+  else
+    echo "cloning $repo"
+    if ! git clone --quiet "$url" "$clone"; then
+      echo "  warning: clone failed for $repo; skipping"
+      continue
+    fi
+  fi
+
+  # 1 = something was left alone, 3 = NotePlan too old; the helper said why.
+  rc=0
+  "$HELPER" install "$clone" || rc=$?
+  case $rc in
+    0 | 1) ;;
+    3) break ;;
+    *) printf '  warning: install failed for %s; once fixed, run: noteplan-plugins install %q\n' "$repo" "$clone" ;;
+  esac
+done
+
+exit 0
+{{ end -}}

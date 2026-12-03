@@ -251,7 +251,7 @@ dotfiles. Within the after phase, numeric prefixes control order:
 | `01` | Brew packages | `run_onchange_after_` — install taps, brews, casks from packages.yaml; prune drift |
 | `02-*` | Configure tools | `run_once_after_` — configure tools installed by brew (fish, rust, go, mise, containers, git auth, etc.) |
 | `03-*` | Other package managers | `run_onchange_after_` — install packages via go, etc. |
-| `04-*` | Apps | Configure/install apps (MailMate, Mac App Store) |
+| `04-*` | Apps | Configure/install apps (MailMate, Mac App Store, NotePlan plugins) |
 | `05-*` | macOS defaults | System preferences (UI, energy, screen, Finder, Dock, app defaults, restarts) |
 | `99-*` | End of apply | fix-permissions (`run_after_`), load brew-update LaunchAgent |
 

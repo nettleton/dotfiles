@@ -46,7 +46,7 @@ All template variables are defined here. Only 2 interactive prompts (company, ta
 - `.op.*` — 1Password item references for secrets (SSH keys, tokens)
 
 ### Package Data (`.chezmoidata/packages.yaml`)
-Declarative package lists for brew (taps, brews, casks, personal variants), fisher, go, Mac App Store apps, and MailMate bundles (git repos). Referenced in templates as `.packages.*`. Editing this file triggers `run_onchange_` scripts to re-run.
+Declarative package lists for brew (taps, brews, casks, personal variants), fisher, go, Mac App Store apps, MailMate bundles (git repos), and NotePlan plugin repos (`noteplan:`). Referenced in templates as `.packages.*`. Editing this file triggers `run_onchange_` scripts to re-run.
 
 ### Tool Versions (`dot_config/mise/config.toml.tmpl`)
 Python, Node, and their global packages (npm, pip) are managed by mise. This replaces pyenv and brew-installed node.
@@ -104,6 +104,7 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
 - `04-00` — Configure MailMate (`run_once_after_`; installed via `mailmate@beta` cask)
 - `04-01` — Install Mac App Store apps (`run_onchange_after_`, from `.packages.mas.*`)
 - `04-02` — Install MailMate bundles (`run_onchange_after_`, from `.packages.mailmate`). Clones each git repo (over SSH via the 1Password agent) to `~/.local/share/mailmate/bundles/<name>`, then symlinks every `*.mmbundle` found inside (root or nested; case-insensitive) into `~/Library/Application Support/MailMate/Bundles/` — the supported user extension point, which then holds only symlinks. Prunes our own stale/dangling symlinks; leaves unmanaged bundles, foreign symlinks, and dropped clones alone. Finally deletes `~/Library/Caches/com.freron.MailMate/BundlesIndex.binary`: MailMate caches its bundle scan there and doesn't notice new symlinks, so without this, linked bundles stay invisible across restarts. SSH (not HTTPS like the brew path) is fine here because this only runs during an interactive apply or a manual `git pull`, never the unattended daily updater. Repos remain real working copies: `cd` in and `git pull` to update manually.
+- `04-04` — Install NotePlan plugins and templates (`run_onchange_after_`, from `.packages.noteplan`; not on the wife/child machines). Clones each git repo over SSH to `~/.local/share/noteplan/plugins/<name>`, then runs `~/.local/bin/noteplan-plugins install` on it. The helper writes HEAD's committed plugin folders (`<folder>/plugin.json`, ...) and `templates/*.md` (as `@Templates/` notes) through NotePlan's own MCP server (`NotePlan mcp-server`, 3.22+): NotePlan is sandboxed, so its Plugins folder needs Full Disk Access and doesn't follow symlinks. It only overwrites copies it finds in the clone's history; anything edited in NotePlan is left alone, with instructions to `pull` the edits into the clone. Re-runs when the list changes or a clone's HEAD moves (each HEAD is embedded via `output`). `noteplan-plugins status|diff|push|pull` are the dev commands.
 
 **`05-*` macOS system configuration** (`run_once_after_`)
 - `05-00` — Setup other users

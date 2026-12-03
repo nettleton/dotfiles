@@ -1,0 +1,590 @@
+#!/usr/bin/env python3
+"""Install NotePlan plugins and templates from git repos.
+
+A repo can hold any number of each:
+  <folder>/plugin.json, script.js, ...   a plugin: any top-level folder with a
+                                         plugin.json (its plugin.id names it)
+  templates/<name>.md                    the note @Templates/<name>.md
+
+usage: noteplan-plugins COMMAND [REPO...]   (REPO defaults to the current one)
+  install   install HEAD's committed versions (chezmoi runs this, see 04-04)
+  status    compare the working tree with NotePlan; exit 1 if anything differs
+  diff      status plus a unified diff (NotePlan -> working tree)
+  push      install the working tree, uncommitted edits included
+  pull      copy NotePlan's versions into the working tree
+
+install only replaces what it put there: NotePlan's copy of each file has to be
+HEAD's or one from HEAD's history. If it isn't (it was edited in NotePlan, or
+the clone is behind), install leaves that plugin or template alone, says how to
+keep or drop the edits, and exits 1. push overwrites NotePlan's copy whatever
+it is. pull skips files with uncommitted changes.
+
+Files are compared by content: .json files as parsed JSON, others ignoring
+trailing newlines. plugin.version is just another key. Plugin files NotePlan
+has but the repo doesn't (its _MCP-console.log, say) are left alone.
+
+It goes through NotePlan's own MCP server (`NotePlan mcp-server`, NotePlan
+3.22 or later) over stdio, so it never touches NotePlan's sandboxed container,
+and it never runs a plugin. Set NOTEPLAN_BIN to NotePlan's executable if the
+app isn't in /Applications. Exit status: 0 fine, 1 differs or left alone,
+2 error, 3 NotePlan missing or too old.
+"""
+
+import difflib
+import json
+import os
+import plistlib
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+CALL_TIMEOUT = 90
+MIN_VERSION = (3, 22)
+TEMPLATES_DIR = "templates"
+TEMPLATES_FOLDER = "@Templates"
+NOTEPLAN_OWN_FILES = {"_MCP-console.log"}
+APPS = [
+    "/Applications/NotePlan.app",
+    "/Applications/NotePlan 3.app",
+    "/Applications/Setapp/NotePlan.app",
+    "/Applications/Setapp/NotePlan 3.app",
+]
+
+
+class Error(Exception):
+    pass
+
+
+class Unusable(Exception):
+    """NotePlan is missing or too old for its MCP server."""
+
+
+def say(msg=""):
+    print(f"  {msg}" if msg else "", flush=True)
+
+
+# --- NotePlan -----------------------------------------------------------------
+
+def find_noteplan():
+    """Path of the NotePlan executable to use."""
+    if os.environ.get("NOTEPLAN_BIN"):
+        binary = Path(os.environ["NOTEPLAN_BIN"])
+        apps = [binary.parents[2]] if len(binary.parents) > 2 else []
+    else:
+        binary, apps = None, [Path(a) for a in APPS if Path(a).is_dir()]
+    for app in apps:
+        try:
+            with open(app / "Contents" / "Info.plist", "rb") as f:
+                info = plistlib.load(f)
+        except OSError:
+            continue
+        exe = binary or app / "Contents" / "MacOS" / info.get("CFBundleExecutable", "")
+        if not os.access(exe, os.X_OK):
+            continue
+        version = info.get("CFBundleShortVersionString", "0")
+        parts = []
+        for piece in version.split("."):
+            if not piece.isdigit():
+                break
+            parts.append(int(piece))
+        if tuple(parts) < MIN_VERSION:
+            raise Unusable(f"NotePlan {version} ({app}) is too old: its MCP server needs "
+                           f"{'.'.join(map(str, MIN_VERSION))} or later. Update NotePlan first.")
+        return str(exe)
+    if binary and os.access(binary, os.X_OK):
+        return str(binary)
+    raise Unusable("NotePlan not found. Install it, or set NOTEPLAN_BIN to its executable.")
+
+
+class NotePlan:
+    """Minimal MCP client for `NotePlan mcp-server` (newline-delimited JSON-RPC)."""
+
+    def __init__(self, binary):
+        self.binary = binary
+        self.plugins_changed = False
+        self.proc = subprocess.Popen(
+            [binary, "mcp-server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.next_id = 0
+        self._request("initialize", {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "noteplan-plugins", "version": "1"},
+        })
+        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def _send(self, msg):
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+
+    def _request(self, method, params):
+        self.next_id += 1
+        want = self.next_id
+        self._send({"jsonrpc": "2.0", "id": want, "method": method, "params": params})
+        while True:
+            try:
+                line = self.lines.get(timeout=CALL_TIMEOUT)
+            except queue.Empty:
+                raise Error(f"{method}: no answer from NotePlan within {CALL_TIMEOUT}s")
+            if line is None:
+                raise Error(f"{method}: NotePlan's MCP server exited")
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if msg.get("id") != want:
+                continue
+            if "error" in msg:
+                raise Error(f"{method}: {msg['error'].get('message', msg['error'])}")
+            return msg["result"]
+
+    def call(self, tool, **arguments):
+        arguments = {k: v for k, v in arguments.items() if v is not None}
+        result = self._request("tools/call", {"name": tool, "arguments": arguments})
+        text = "".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = {"text": text}
+        if result.get("isError") or (isinstance(data, dict) and data.get("success") is False):
+            detail = (data.get("error") or data.get("message") or text) if isinstance(data, dict) else text
+            raise Error(f"{tool} {arguments.get('action', '')}: {detail}")
+        return data
+
+    def app_running(self):
+        """Whether the NotePlan app itself runs (not just MCP servers like this one)."""
+        out = subprocess.run(["ps", "-axo", "args="], capture_output=True, text=True).stdout
+        return any(line.strip() == self.binary for line in out.splitlines())
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=5)
+        except Exception:
+            self.proc.kill()
+
+
+# --- the repo -------------------------------------------------------------------
+
+def git(root, *args, check=True):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+    if check and r.returncode:
+        raise Error(f"git {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def repo_root(path):
+    r = subprocess.run(["git", "-C", path, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode:
+        raise Error(f"{path} is not a git repo")
+    return Path(r.stdout.strip())
+
+
+class Source:
+    """The repo's files as committed at `rev`, or in the working tree (rev None)."""
+
+    def __init__(self, root, rev=None):
+        self.root, self.rev = root, rev
+        if rev:
+            if not git(root, "rev-parse", "-q", "--verify", rev, check=False).strip():
+                raise Error(f"{root} has no commits yet")
+            out = git(root, "ls-tree", "-r", "-z", "--name-only", rev)
+        else:
+            out = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        names = {n for n in out.split("\0") if n and not Path(n).name.startswith(".")}
+        if not rev:
+            names = {n for n in names if (root / n).is_file()}
+        self.names = sorted(names)
+
+    def read(self, name):
+        if self.rev:
+            return git(self.root, "cat-file", "blob", f"{self.rev}:{name}")
+        return (self.root / name).read_text(encoding="utf-8")
+
+
+class Plugin:
+    def __init__(self, folder, plugin_id, files):
+        self.folder, self.id, self.files = folder, plugin_id, files
+        self.label = f"plugin {plugin_id}"
+
+    def path(self, name):
+        return f"{self.folder}/{name}"
+
+
+class Template:
+    def __init__(self, path):
+        self.path = path
+        self.note = f"{TEMPLATES_FOLDER}/{path[len(TEMPLATES_DIR) + 1:]}"
+        self.label = self.note
+
+
+def discover(src):
+    plugins, templates = [], []
+    for name in src.names:
+        parts = name.split("/")
+        if len(parts) == 2 and parts[1] == "plugin.json":
+            folder = parts[0]
+            try:
+                manifest = json.loads(src.read(name))
+            except ValueError as err:
+                raise Error(f"{name}: not valid JSON ({err})")
+            files = [n[len(folder) + 1:] for n in src.names if n.startswith(folder + "/")]
+            plugins.append(Plugin(folder, manifest.get("plugin.id") or folder, files))
+        elif parts[0] == TEMPLATES_DIR and len(parts) > 1 and name.endswith(".md"):
+            templates.append(Template(name))
+    return plugins, templates
+
+
+def canon(name, text):
+    """Comparable form: parsed JSON for .json files, else the text minus trailing newlines."""
+    if text is None:
+        return None
+    if name.endswith(".json"):
+        try:
+            return json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False)
+        except ValueError:
+            pass
+    return text.rstrip("\n")
+
+
+def find_commit(root, path, want, *revs):
+    """Newest commit in `revs` whose `path` has canonical content `want`."""
+    seen = {}
+    for commit in git(root, "log", "--format=%H", *revs, "--", path, check=False).split():
+        blob = git(root, "rev-parse", "-q", "--verify", f"{commit}:{path}", check=False).strip()
+        if not blob:
+            continue
+        if blob not in seen:
+            seen[blob] = canon(path, git(root, "cat-file", "blob", blob))
+        if seen[blob] == want:
+            return commit
+    return None
+
+
+# --- NotePlan's side ------------------------------------------------------------
+
+def plugin_source(np, plugin_id, name):
+    data = np.call("noteplan_plugins", action="source", pluginId=plugin_id, file=name)
+    content = data.get("content")
+    if content is None:
+        raise Error(f"source {plugin_id}/{name}: unexpected answer {sorted(data)}")
+    if data.get("endLine") and data.get("lineCount") and data["endLine"] < data["lineCount"]:
+        raise Error(f"source {plugin_id}/{name}: only lines 1-{data['endLine']} of {data['lineCount']} came back")
+    return content, data.get("files") or []
+
+
+def read_plugin(np, plugin, extra=None):
+    """{file: text or None} for the repo's files, or None when the plugin isn't installed.
+    With `extra` (a list), also collects the installed files the repo doesn't have."""
+    try:
+        manifest, names = plugin_source(np, plugin.id, "plugin.json")
+    except Error as err:
+        if "not installed" in str(err).lower():
+            return None
+        raise
+    have = {}
+    for name in plugin.files:
+        if name == "plugin.json":
+            have[name] = manifest
+        elif name in names:
+            have[name] = plugin_source(np, plugin.id, name)[0]
+        else:
+            have[name] = None
+    if extra is not None:
+        extra.extend(n for n in names if n not in plugin.files and n not in NOTEPLAN_OWN_FILES)
+    return have
+
+
+def read_template(np, template):
+    try:
+        data = np.call("noteplan_notes", action="get", filename=template.note, length=1_000_000)
+    except Error as err:
+        if "not found" in str(err).lower():
+            return None
+        raise
+    if data.get("exists") is False:
+        return None
+    content = data.get("content")
+    if content is None:
+        raise Error(f"get {template.note}: unexpected answer {sorted(data)}")
+    if data.get("truncated") or len(content) < data.get("totalLength", 0):
+        raise Error(f"get {template.note}: only {len(content)} of {data['totalLength']} characters came back")
+    return content
+
+
+def differing(names, want, have):
+    if have is None:
+        return list(names)
+    return [n for n in names if canon(n, have.get(n)) != canon(n, want[n])]
+
+
+def write_plugin(np, plugin, want, have):
+    """Make NotePlan's copy of the plugin match `want` ({file: text})."""
+    manifest = json.loads(want["plugin.json"])
+    if have is None:
+        commands = manifest.get("plugin.commands") or [{}]
+        html = manifest.get("plugin.html")
+        main = html or manifest.get("plugin.script") or "script.js"
+        if main not in want:
+            raise Error(f"{plugin.path('plugin.json')} names {main}, which isn't in the repo")
+        np.call("noteplan_plugins", action="create", pluginId=plugin.id,
+                name=manifest.get("plugin.name") or plugin.id,
+                description=manifest.get("plugin.description"),
+                html=want[main] if html else None,
+                script=None if html else want[main],
+                commandName=None if html else commands[0].get("name"),
+                jsFunction=None if html else commands[0].get("jsFunction"),
+                icon=manifest.get("plugin.icon"), iconColor=manifest.get("plugin.iconColor"),
+                run=False)
+        have = read_plugin(np, plugin)
+        if have is None:
+            raise Error(f"created {plugin.id}, but NotePlan doesn't list it")
+    # Other files first, so a manifest naming a new file only lands once it exists.
+    for name in differing(plugin.files, want, have):
+        if name != "plugin.json":
+            np.call("noteplan_plugins", action="update_file", pluginId=plugin.id,
+                    file=name, content=want[name], run=False)
+    current = json.loads(have["plugin.json"]) if have.get("plugin.json") else {}
+    updates = {k: v for k, v in manifest.items() if k != "plugin.id" and current.get(k) != v}
+    updates.update({k: None for k in current if k not in manifest and k != "plugin.id"})
+    if updates:
+        np.call("noteplan_plugins", action="update_manifest", pluginId=plugin.id, updates=updates)
+    np.plugins_changed = True
+    left = differing(plugin.files, want, read_plugin(np, plugin))
+    if left:
+        say(f"warning: {plugin.label} still differs after writing it: {', '.join(left)}")
+
+
+def write_template(np, template, text, exists):
+    if exists:
+        np.call("noteplan_manage_note", action="update", note=template.note, content=text)
+    else:
+        folder, _, filename = template.note.rpartition("/")
+        np.call("noteplan_manage_note", action="create", folder=folder, filename=filename, content=text)
+    if canon(template.path, read_template(np, template)) != canon(template.path, text):
+        say(f"warning: {template.note} still differs after writing it")
+
+
+def short(commit):
+    return commit[:7]
+
+
+# --- commands -------------------------------------------------------------------
+
+def check_history(root, path, name, label, installed, head):
+    """For install: 'old' commit if NotePlan's copy is from HEAD's history, else
+    print why it's left alone and return None."""
+    want = canon(name, installed)
+    commit = find_commit(root, path, want, "HEAD")
+    if commit:
+        return commit
+    other = find_commit(root, path, want, "--all")
+    say(f"warning: NotePlan's {label} isn't in HEAD's history ({short(head)}); left it alone.")
+    if other:
+        say(f"It matches {short(other)}, which HEAD doesn't contain. Pull or switch branches in the clone, then re-run.")
+    else:
+        say("It was probably edited in NotePlan (or the clone is behind; if a pull failed, fix that first).")
+        say(f"To keep the edits:  noteplan-plugins diff {root}  then  pull, review, commit and push")
+        say(f"To discard them:    noteplan-plugins push {root}  (installs the working tree)")
+    return None
+
+
+def install(np, root):
+    head = git(root, "rev-parse", "HEAD", check=False).strip()
+    src = Source(root, "HEAD")
+    plugins, templates = discover(src)
+    if not plugins and not templates:
+        say(f"nothing to install: no plugin folders or {TEMPLATES_DIR}/*.md at HEAD")
+        return 0
+    status = 0
+    for plugin in plugins:
+        want = {name: src.read(plugin.path(name)) for name in plugin.files}
+        have = read_plugin(np, plugin)
+        if have is None:
+            say(f"installing {plugin.label} ({short(head)})")
+            write_plugin(np, plugin, want, have)
+            continue
+        stale = differing(plugin.files, want, have)
+        if not stale:
+            say(f"{plugin.label} is up to date ({short(head)})")
+            continue
+        origins = []
+        for name in stale:
+            if have[name] is None:
+                origins.append(f"{name} new")
+                continue
+            commit = check_history(root, plugin.path(name), name, f"{plugin.label}/{name}", have[name], head)
+            if not commit:
+                break
+            origins.append(f"{name} from {short(commit)}")
+        else:
+            say(f"updating {plugin.label} to {short(head)} ({', '.join(origins)})")
+            write_plugin(np, plugin, want, have)
+            continue
+        status = 1
+    for template in templates:
+        want = src.read(template.path)
+        have = read_template(np, template)
+        if canon(template.path, have) == canon(template.path, want):
+            say(f"{template.note} is up to date ({short(head)})")
+        elif have is None:
+            say(f"installing {template.note} ({short(head)})")
+            write_template(np, template, want, exists=False)
+        elif check_history(root, template.path, template.path, template.note, have, head):
+            say(f"updating {template.note} to {short(head)}")
+            write_template(np, template, want, exists=True)
+        else:
+            status = 1
+    return status
+
+
+def compare(np, root, show_diff):
+    src = Source(root)
+    plugins, templates = discover(src)
+    pairs = []  # (repo path, label, working tree text, NotePlan text)
+    for plugin in plugins:
+        have = read_plugin(np, plugin) or {}
+        for name in plugin.files:
+            pairs.append((plugin.path(name), f"{plugin.label}/{name}", src.read(plugin.path(name)), have.get(name)))
+    for template in templates:
+        pairs.append((template.path, template.note, src.read(template.path), read_template(np, template)))
+    head = git(root, "rev-parse", "-q", "--verify", "HEAD", check=False).strip()
+    status = 0
+    for path, label, mine, theirs in pairs:
+        if theirs is None:
+            say(f"missing  {label}")
+            status = 1
+        elif canon(path, mine) == canon(path, theirs):
+            say(f"same     {label}")
+        else:
+            commit = find_commit(root, path, canon(path, theirs), "--all")
+            origin = ("HEAD" if commit == head else short(commit)) if commit else "edits not in git"
+            say(f"differs  {label}  (NotePlan has {origin})")
+            status = 1
+            if show_diff:
+                sys.stdout.writelines(difflib.unified_diff(
+                    theirs.splitlines(keepends=True), mine.splitlines(keepends=True),
+                    fromfile=f"NotePlan/{label}", tofile=f"repo/{path}"))
+                print()
+    return status
+
+
+def push(np, root):
+    src = Source(root)
+    plugins, templates = discover(src)
+    for plugin in plugins:
+        want = {name: src.read(plugin.path(name)) for name in plugin.files}
+        have = read_plugin(np, plugin)
+        stale = differing(plugin.files, want, have)
+        if have is None:
+            say(f"created  {plugin.label}")
+        elif stale:
+            say(f"pushed   {plugin.label}: {', '.join(stale)}")
+        else:
+            say(f"same     {plugin.label}")
+            continue
+        write_plugin(np, plugin, want, have)
+    for template in templates:
+        want = src.read(template.path)
+        have = read_template(np, template)
+        if canon(template.path, have) == canon(template.path, want):
+            say(f"same     {template.note}")
+            continue
+        say(f"{'pushed ' if have is not None else 'created'}  {template.note}")
+        write_template(np, template, want, exists=have is not None)
+    return 0
+
+
+def pull(np, root):
+    src = Source(root)
+    plugins, templates = discover(src)
+    pairs = []  # (repo path, label, NotePlan text)
+    for plugin in plugins:
+        extra = []
+        have = read_plugin(np, plugin, extra) or {}
+        pairs += [(plugin.path(name), f"{plugin.label}/{name}", have.get(name)) for name in plugin.files]
+        for name in extra:
+            say(f"skipped  {plugin.label}/{name}: not in the repo (add it there to track it)")
+    pairs += [(t.path, t.note, read_template(np, t)) for t in templates]
+    status = 0
+    for path, label, theirs in pairs:
+        if theirs is None:
+            say(f"skipped  {label}: not in NotePlan")
+            status = 1
+        elif canon(path, src.read(path)) == canon(path, theirs):
+            say(f"same     {label}")
+        elif git(root, "status", "--porcelain", "--", path).strip():
+            say(f"skipped  {label}: {path} has uncommitted changes; commit or discard them first")
+            status = 1
+        else:
+            (root / path).write_text(theirs if theirs.endswith("\n") else theirs + "\n", encoding="utf-8")
+            say(f"pulled   {label} -> {path}")
+    return status
+
+
+COMMANDS = {
+    "install": install,
+    "status": lambda np, root: compare(np, root, show_diff=False),
+    "diff": lambda np, root: compare(np, root, show_diff=True),
+    "push": push,
+    "pull": pull,
+}
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0 if len(argv) > 1 else 2
+    cmd, paths = argv[1], argv[2:] or ["."]
+    if cmd not in COMMANDS:
+        print(f"unknown command {cmd!r}\n\n{__doc__.strip()}", file=sys.stderr)
+        return 2
+    try:
+        roots = [repo_root(p) for p in paths]
+        np = NotePlan(find_noteplan())
+    except Unusable as err:
+        print(err, file=sys.stderr)
+        return 3
+    except Error as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    worst = 0
+    try:
+        for root in roots:
+            if len(roots) > 1:
+                print(root.name, flush=True)
+            try:
+                worst = max(worst, COMMANDS[cmd](np, root))
+            except Error as err:
+                say(f"error: {err}")
+                worst = 2
+        if np.plugins_changed:
+            if np.app_running():
+                np.call("noteplan_plugins", action="reload")
+                say("reloaded NotePlan's plugins")
+            else:
+                say("NotePlan isn't running; it loads the new plugin version when it starts")
+    except Error as err:
+        say(f"error: {err}")
+        worst = 2
+    finally:
+        np.close()
+    return worst
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
