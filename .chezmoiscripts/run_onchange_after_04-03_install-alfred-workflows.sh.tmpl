@@ -1,0 +1,192 @@
+{{- if and (eq .chezmoi.os "darwin") (not (or .is_wife_machine .is_child_machine)) -}}
+#!/bin/bash
+# Install/update Alfred workflows declared in .chezmoidata/packages.yaml.
+#
+# Each repo (one workflow, info.plist at the root) is cloned to
+# ~/.local/share/alfred/workflows/<repo>, and HEAD's committed files are
+# COPIED into <Alfred prefs>/workflows/<repo minus "alfred-">. Copies, not
+# symlinks: the prefs folder syncs through iCloud, so one deployed copy reaches
+# every Mac, whether or not that Mac has the clone. Git history is the record
+# of what was deployed.
+#
+# Before touching a workflow folder, the script hashes its contents as a git
+# tree (ignoring Alfred's per-user prefs.plist and .DS_Store) and looks it up:
+#   - same as HEAD               -> nothing to do
+#   - an older commit in HEAD's   -> update the files that changed between that
+#     history                       commit and HEAD; delete the ones HEAD dropped
+#   - anything else               -> leave it alone and print how to copy the
+#     (edited in Alfred)            edits back into the clone
+# Only HEAD's committed files are deployed; uncommitted edits in the clone are
+# not. prefs.plist and anything git doesn't track are never deleted.
+#
+# Clones over SSH, like the MailMate bundles (04-02): this only runs during an
+# interactive `chezmoi apply`, so a 1Password agent prompt is fine. Re-runs
+# when the list changes or a clone's HEAD moves (below), so committing in a
+# clone and running `chezmoi apply` deploys it.
+{{- $root := joinPath .chezmoi.homeDir ".local/share/alfred/workflows" }}
+{{- range .packages.alfred }}
+{{-   $dir := joinPath $root (base .) }}
+{{-   if stat (joinPath $dir ".git") }}
+# HEAD {{ base . }} {{ output "sh" "-c" "git -C \"$1\" rev-parse -q --verify HEAD || true" "sh" $dir | trim }}
+{{-   end }}
+{{- end }}
+set -euo pipefail
+shopt -s nullglob
+
+SRC_ROOT="$HOME/.local/share/alfred/workflows"
+ALFRED_JSON="$HOME/Library/Application Support/Alfred/prefs.json"
+SELF=".chezmoiscripts/run_onchange_after_04-03_install-alfred-workflows.sh.tmpl"
+
+apps=(/Applications/Alfred*.app)
+if [ ${#apps[@]} -eq 0 ]; then
+  echo "Alfred not installed; skipping workflow install"
+  exit 0
+fi
+
+# The preferences folder Alfred is using: the sync folder if one is set,
+# otherwise the default location.
+prefs=""
+if [ -f "$ALFRED_JSON" ]; then
+  prefs=$(plutil -extract current raw -o - "$ALFRED_JSON" 2>/dev/null || true)
+fi
+[ -n "$prefs" ] || prefs="$HOME/Library/Application Support/Alfred/Alfred.alfredpreferences"
+WF_DIR="$prefs/workflows"
+if [ ! -d "$WF_DIR" ]; then
+  echo "Alfred workflows folder not found ($WF_DIR); skipping."
+  echo "  Open Alfred (and set its sync folder) first, then re-run:"
+  echo "  chezmoi execute-template < \"\$(chezmoi source-path)/$SELF\" | bash"
+  exit 0
+fi
+
+mkdir -p "$SRC_ROOT"
+
+# Declared workflow repos (host/owner/name).
+repos=(
+{{- range .packages.alfred }}
+  "{{ . }}"
+{{- end }}
+)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Keep Alfred's per-user files out of the clone's commits and out of tree
+# hashes (git reads info/exclude for any work tree used with this clone).
+ensure_excludes() { # <clone>
+  local ex="$1/.git/info/exclude" p
+  mkdir -p "$1/.git/info"
+  for p in /prefs.plist .DS_Store; do
+    grep -qxF "$p" "$ex" 2>/dev/null || echo "$p" >>"$ex"
+  done
+}
+
+# Git tree hash of a folder's contents, as if committed to <clone>. A
+# throwaway index keeps the clone's own index clean.
+live_tree() { # <clone> <folder>
+  local idx="$tmp/index"
+  rm -f "$idx"
+  (
+    cd "$2" &&
+      GIT_INDEX_FILE="$idx" git --git-dir="$1/.git" --work-tree=. add -A -- . &&
+      GIT_INDEX_FILE="$idx" git --git-dir="$1/.git" write-tree
+  )
+}
+
+# First commit (newest first) in <rev-list args> whose tree is <tree>. awk
+# reads to the end: exiting early would SIGPIPE git log and trip pipefail.
+find_commit() { # <clone> <tree> <rev-list args...>
+  local clone=$1 tree=$2
+  shift 2
+  git -C "$clone" log --format='%H %T' "$@" | awk -v t="$tree" '$2 == t && !found { print $1; found = 1 }'
+}
+
+# Write HEAD's files into <dest>. With <from>, only what changed since that
+# commit: delete files HEAD dropped, then extract added/modified ones.
+deploy() { # <clone> <dest> [<from>]
+  local clone=$1 dest=$2 from=${3:-} f d
+  local changed=()
+  mkdir -p "$dest" || return 1
+  if [ -z "$from" ]; then
+    git -C "$clone" archive HEAD | tar -x -m -C "$dest" || return 1
+    return 0
+  fi
+  while IFS= read -r -d '' f; do
+    rm -f "$dest/$f" || return 1
+    d=$(dirname "$f")
+    while [ "$d" != "." ] && rmdir "$dest/$d" 2>/dev/null; do d=$(dirname "$d"); done
+  done < <(git -C "$clone" diff -z --name-only --no-renames --diff-filter=D "$from" HEAD)
+  while IFS= read -r -d '' f; do
+    changed+=("$f")
+  done < <(git -C "$clone" diff -z --name-only --no-renames --diff-filter=AMT "$from" HEAD)
+  if [ ${#changed[@]} -gt 0 ]; then
+    git --literal-pathspecs -C "$clone" archive HEAD -- "${changed[@]}" | tar -x -m -C "$dest" || return 1
+  fi
+}
+
+for spec in ${repos[@]+"${repos[@]}"}; do
+  repo="${spec##*/}"
+  host="${spec%%/*}"
+  path="${spec#*/}"
+  name="${repo#alfred-}"
+  clone="$SRC_ROOT/$repo"
+  dest="$WF_DIR/$name"
+  url="git@${host}:${path}.git"
+
+  if [ -d "$clone/.git" ]; then
+    echo "updating $repo"
+    git -C "$clone" pull --ff-only --quiet || echo "  warning: pull failed for $repo (using the clone as is)"
+  else
+    echo "cloning $repo"
+    if ! git clone --quiet "$url" "$clone"; then
+      echo "  warning: clone failed for $repo; skipping"
+      continue
+    fi
+  fi
+
+  ensure_excludes "$clone"
+  if ! git -C "$clone" cat-file -e HEAD:info.plist 2>/dev/null; then
+    echo "  warning: $repo has no committed info.plist at its root; skipping"
+    continue
+  fi
+  head=$(git -C "$clone" rev-parse HEAD)
+  head_tree=$(git -C "$clone" rev-parse 'HEAD^{tree}')
+
+  if [ ! -e "$dest" ]; then
+    echo "  installing workflows/$name (${head:0:7})"
+    deploy "$clone" "$dest" || { echo "  warning: install failed for workflows/$name"; continue; }
+  else
+    if ! tree=$(live_tree "$clone" "$dest"); then
+      echo "  warning: could not read workflows/$name; skipping"
+      continue
+    fi
+    if [ "$tree" = "$head_tree" ]; then
+      echo "  workflows/$name is up to date (${head:0:7})"
+      continue
+    fi
+    from=$(find_commit "$clone" "$tree" HEAD)
+    if [ -n "$from" ]; then
+      echo "  updating workflows/$name (${from:0:7} -> ${head:0:7})"
+      deploy "$clone" "$dest" "$from" || { echo "  warning: update failed for workflows/$name"; continue; }
+    else
+      other=$(find_commit "$clone" "$tree" --all)
+      echo "  warning: workflows/$name does not match HEAD's history; left it alone."
+      if [ -n "$other" ]; then
+        echo "  It matches ${other:0:7}, which HEAD doesn't contain. Pull or switch branches in the clone, then re-run."
+      else
+        echo "  It was probably edited in Alfred (or the clone is behind; if the pull failed, fix that first)."
+        echo "  To keep the edits, copy them into the clone, review, commit and push:"
+        printf '    rsync -a --delete --exclude=.git --exclude=prefs.plist --exclude=.DS_Store %q %q\n' "$dest/" "$clone/"
+        printf '    git -C %q status\n' "$clone"
+        echo "  To discard them, move the folder out of workflows/ and re-run."
+      fi
+      continue
+    fi
+  fi
+
+  if [ "$(live_tree "$clone" "$dest" || true)" != "$head_tree" ]; then
+    echo "  warning: workflows/$name still differs from HEAD after deploying; check it by hand"
+  fi
+done
+
+exit 0
+{{ end -}}

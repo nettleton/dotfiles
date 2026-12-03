@@ -259,6 +259,17 @@ packages:
   mailmate:
     - github.com/nettleton/mailmate-export-to-project
     - github.com/nettleton/mailmate-calendar-cli
+  # Alfred workflows. One repo per workflow (host/owner/name, cloned over SSH),
+  # info.plist at the repo root. Cloned to ~/.local/share/alfred/workflows/<name>;
+  # HEAD's committed files are copied (not symlinked) into
+  # <Alfred prefs>/workflows/<name minus "alfred-"> by
+  # run_onchange_after_04-03_install-alfred-workflows. The prefs folder syncs
+  # through iCloud, so one deployed copy reaches every Mac. Edits made in Alfred
+  # are never overwritten: the script prints how to copy them into the clone.
+  # Not installed on the wife/child machines.
+  # Update: commit in the clone (or edit this list), then `chezmoi apply`.
+  alfred:
+    - github.com/nettleton/alfred-chrome-incognito
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
   # cloned over SSH) holding plugin folders (<folder>/plugin.json, script.js,
   # ...) and/or templates/*.md. Cloned to ~/.local/share/noteplan/plugins/<name>;
