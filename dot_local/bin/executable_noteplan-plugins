@@ -23,6 +23,12 @@ Files are compared by content: .json files as parsed JSON, others ignoring
 trailing newlines. plugin.version is just another key. Plugin files NotePlan
 has but the repo doesn't (its _MCP-console.log, say) are left alone.
 
+NotePlan re-indents a note when it saves one: it drops a single leading space
+and turns two into a tab. Keep templates in that form (pull gets it), or
+NotePlan's copy never quite matches the repo. install says so when it
+happens, and counts a re-indented copy of a version from HEAD's history as
+its own.
+
 It goes through NotePlan's own MCP server (`NotePlan mcp-server`, NotePlan
 3.22 or later) over stdio, so it never touches NotePlan's sandboxed container,
 and it never runs a plugin. Set NOTEPLAN_BIN to NotePlan's executable if the
@@ -261,18 +267,37 @@ def canon(name, text):
     return text.rstrip("\n")
 
 
-def find_commit(root, path, want, *revs):
-    """Newest commit in `revs` whose `path` has canonical content `want`."""
+def unindented(path, text):
+    """`text` with each line's leading spaces and tabs removed, to recognize a
+    note NotePlan re-indented when it saved it."""
+    if text is None:
+        return None
+    return "\n".join(line.lstrip(" \t") for line in text.rstrip("\n").split("\n"))
+
+
+def find_commit(root, path, want, *revs, form=canon):
+    """Newest commit in `revs` whose `path` has content `want` in `form`."""
     seen = {}
     for commit in git(root, "log", "--format=%H", *revs, "--", path, check=False).split():
         blob = git(root, "rev-parse", "-q", "--verify", f"{commit}:{path}", check=False).strip()
         if not blob:
             continue
         if blob not in seen:
-            seen[blob] = canon(path, git(root, "cat-file", "blob", blob))
+            seen[blob] = form(path, git(root, "cat-file", "blob", blob))
         if seen[blob] == want:
             return commit
     return None
+
+
+def find_origin(root, path, installed, *revs):
+    """(commit, re-indented) for NotePlan's copy of `path`: the newest commit in
+    `revs` it matches, else (for notes) one it matches once re-indentation is
+    ignored, else (None, False)."""
+    commit = find_commit(root, path, canon(path, installed), *revs)
+    if commit or not path.endswith(".md"):
+        return commit, False
+    commit = find_commit(root, path, unindented(path, installed), *revs, form=unindented)
+    return commit, bool(commit)
 
 
 # --- NotePlan's side ------------------------------------------------------------
@@ -369,14 +394,31 @@ def write_plugin(np, plugin, want, have):
         say(f"warning: {plugin.label} still differs after writing it: {', '.join(left)}")
 
 
-def write_template(np, template, text, exists):
+DIFF_LINES = 12
+
+
+def write_template(np, root, template, text, exists):
     if exists:
         np.call("noteplan_manage_note", action="update", note=template.note, content=text)
     else:
         folder, _, filename = template.note.rpartition("/")
         np.call("noteplan_manage_note", action="create", folder=folder, filename=filename, content=text)
-    if canon(template.path, read_template(np, template)) != canon(template.path, text):
-        say(f"warning: {template.note} still differs after writing it")
+    saved = read_template(np, template)
+    if canon(template.path, saved) == canon(template.path, text):
+        return
+    if saved is None:
+        say(f"warning: {template.note} isn't in NotePlan after writing it")
+        return
+    say(f"warning: NotePlan saved {template.note} with changes (repo -> NotePlan):")
+    lines = list(difflib.unified_diff(
+        text.rstrip("\n").split("\n"), saved.rstrip("\n").split("\n"), lineterm="", n=0))[2:]
+    for line in lines[:DIFF_LINES]:
+        say(f"  {line}")
+    if len(lines) > DIFF_LINES:
+        say(f"  ... and {len(lines) - DIFF_LINES} more diff lines")
+    if unindented(template.path, saved) == unindented(template.path, text):
+        say("NotePlan only re-indented it (a single leading space goes, two become a tab).")
+    say(f"To keep NotePlan's form in the repo: noteplan-plugins pull {root}, then review, commit and push.")
 
 
 def short(commit):
@@ -385,14 +427,14 @@ def short(commit):
 
 # --- commands -------------------------------------------------------------------
 
-def check_history(root, path, name, label, installed, head):
+def check_history(root, path, label, installed, head):
     """For install: 'old' commit if NotePlan's copy is from HEAD's history, else
-    print why it's left alone and return None."""
-    want = canon(name, installed)
-    commit = find_commit(root, path, want, "HEAD")
+    print why it's left alone and return None. A note NotePlan re-indented when
+    it saved it still counts as the version it came from."""
+    commit, _ = find_origin(root, path, installed, "HEAD")
     if commit:
         return commit
-    other = find_commit(root, path, want, "--all")
+    other, _ = find_origin(root, path, installed, "--all")
     say(f"warning: NotePlan's {label} isn't in HEAD's history ({short(head)}); left it alone.")
     if other:
         say(f"It matches {short(other)}, which HEAD doesn't contain. Pull or switch branches in the clone, then re-run.")
@@ -427,7 +469,7 @@ def install(np, root):
             if have[name] is None:
                 origins.append(f"{name} new")
                 continue
-            commit = check_history(root, plugin.path(name), name, f"{plugin.label}/{name}", have[name], head)
+            commit = check_history(root, plugin.path(name), f"{plugin.label}/{name}", have[name], head)
             if not commit:
                 break
             origins.append(f"{name} from {short(commit)}")
@@ -443,10 +485,10 @@ def install(np, root):
             say(f"{template.note} is up to date ({short(head)})")
         elif have is None:
             say(f"installing {template.note} ({short(head)})")
-            write_template(np, template, want, exists=False)
-        elif check_history(root, template.path, template.path, template.note, have, head):
+            write_template(np, root, template, want, exists=False)
+        elif check_history(root, template.path, template.note, have, head):
             say(f"updating {template.note} to {short(head)}")
-            write_template(np, template, want, exists=True)
+            write_template(np, root, template, want, exists=True)
         else:
             status = 1
     return status
@@ -471,8 +513,10 @@ def compare(np, root, show_diff):
         elif canon(path, mine) == canon(path, theirs):
             say(f"same     {label}")
         else:
-            commit = find_commit(root, path, canon(path, theirs), "--all")
+            commit, reindented = find_origin(root, path, theirs, "--all")
             origin = ("HEAD" if commit == head else short(commit)) if commit else "edits not in git"
+            if reindented:
+                origin += ", re-indented by NotePlan"
             say(f"differs  {label}  (NotePlan has {origin})")
             status = 1
             if show_diff:
@@ -505,7 +549,7 @@ def push(np, root):
             say(f"same     {template.note}")
             continue
         say(f"{'pushed ' if have is not None else 'created'}  {template.note}")
-        write_template(np, template, want, exists=have is not None)
+        write_template(np, root, template, want, exists=have is not None)
     return 0
 
 
