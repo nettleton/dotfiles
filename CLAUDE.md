@@ -95,6 +95,7 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
 - `02-08` — Tailscale defaults
 - `02-09` — calBuddy (account login, sync service; retries via exit 1 if calBuddy isn't installed yet)
 - `02-10` — Vale sync
+- `02-12` — Rex (`run_onchange_after_`; personal/work Macs; skipped until the `rex-app` cask's CLI exists): links `~/.local/bin/rex` to `$HOMEBREW_PREFIX/bin/rex` (for ssh:// connections from other Macs), then `rex skill setup --agent claude` (Rex skill + the SessionStart hook Rex uses to resume Claude Code), then Rex.app settings that `init.lua` can't hold yet: kitty's theme/font, and macOS notifications and sounds turned off (opens Rex in the background if needed; re-runs when kitty's theme changes). See **Rex** below
 
 **`03-*` Install packages via other managers** (`run_onchange_after_`)
 - `03-02` — Go binaries from `.packages.go`
@@ -122,6 +123,18 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
   `io.nettleton.brew-update` LaunchAgent (daily gated brew updater, 10:00,
   `daily_update.sh --upgrade-capped`) whenever its chezmoi-managed plist changes
 
+### Rex (`dot_config/rex/`, beside kitty)
+[Rex](https://www.superlogical.com/rex/docs/what-is-rex) is a terminal plus multiplexer whose server outlives the app, so sessions can be picked up from another Mac (ssh:// or Tailscale) or from Rex for iOS. It runs beside kitty for now; nothing kitty-specific was removed.
+- **Installed by the `rex-app` cask** (in `casks`, so every Mac gets the app; its config and scripts are personal/work only). The cask links the CLI to `$HOMEBREW_PREFIX/bin/rex` and generates fish completions. Rex.app updates itself (`auto_updates`), so upgrades bypass the safe-upgrade age/CVE gate; only the first install goes through safe-install. `brew uninstall --zap` trashes `~/.config/rex`, which chezmoi rewrites on the next apply.
+- **Looks like kitty**: `dot_config/rex/themes/kitty-current.ghostty.tmpl` converts kitty's `private_current-theme.conf` (Dimmed Monokai) to a Ghostty theme, which 02-12 imports (`client.theme.import`), with kitty's font and size. Rex's `rex.set` only covers resume rules so far, so app settings go through Rex.app's `client.setting.*` actions instead; edit them in 02-12, not in Rex's Settings, or the next re-run reverts them.
+- **`dot_config/rex/init.lua.tmpl`**: kitty's custom key maps (tabs on cmd+left/right, scrolling, prompt jumps, split/close, and cmd+r for an exclusive resize mode: arrows 5%, shift+arrows 15%, `=` balances, Enter/Escape leaves; Rex's Refresh Sessions moves from cmd+r to shift+cmd+r), resume rules (nvim with its `--listen` socket; on work machines `devai launch claude`, which Rex can't resume through its built-in `claude` rule because Claude Code runs under devai) and `rex.host` entries for the work Macs. Rex runs the system ssh, so `~/.ssh/config` applies; on the personal machine the work Studio gets a `ProxyJump` through the work laptop (what `wm` does by hand). Tailscale serving is a Rex.app setting, not config.
+- **`code-session`/`csx` support both terminals**: `__cs_term` picks the backend from `REX_BLOCK` (wins) or `KITTY_WINDOW_ID`. Under Rex the panes are built with `rex split`, wired by block ID, and the session's variables are also saved to `~/.cache/code-session/rex/<agent uuid>.fish` so `conf.d/code-session-rex.fish` can restore them after a Rex server restart. `csx` finds the agent through its tty (`ps -t`), since `rex block call process` output isn't documented.
+- **Program Status (OSC 7501)**: `code-session-state.py` reports Claude Code's state to Rex (working / blocked / done); `daily_update.sh` reports its steps when run in a Rex terminal. Status shows on Rex's tabs only: 02-12 turns off every macOS notification, sound and the Dock badge, including notifications programs send themselves. Rex has no push to iOS yet.
+- **Claude sees only its own terminal**: `dot_claude/hooks/rex-session-guard.py`, a PreToolUse hook in every Claude Code session (`code-session-hooks.json`), refuses the rex commands that read or type into a pane (`capture`, `send`, `send-key`, `block call`, `block stream`) unless every target is `-b $CODING_SESSION_TERMINAL_REX_BLOCK`; no `-s`/`-w`/`-S`, nothing outside a Rex coding session. It parses the command line, so it guards against mistakes, not a determined script.
+- **`modify_private_settings.json`** keeps hook groups that run a `rex` binary (Rex's own SessionStart hook), including on personal machines where the file is otherwise replaced.
+- **iOS**: Rex for iOS has its own SSH key. Save its public key in 1Password as "Rex iOS SSH key", then turn on `.rex.ios_ssh_key.{personal,work}` in `.chezmoidata/rex.yaml` to add it to `authorized_keys`.
+- Rex can't resume, notify or run its CLI without a server; every script here sets `REX_AUTOSTART=0` so it never starts a second server beside Rex.app's.
+
 ### Conditional Targeting
 Templates use semantic boolean flags (`.is_work_machine`, `.is_personal_machine`, etc.) to conditionally include config per machine. The `.chezmoiignore` file also conditionally excludes files based on these flags.
 
@@ -132,4 +145,4 @@ All secrets are fetched from 1Password via `op read` or chezmoi's `onepasswordRe
 SSH config and keys are templated per-machine. The 1Password SSH agent is used for all hosts (`IdentityAgent` points to the 1Password agent socket). Config uses `{{ define "1password" }}` template to deduplicate agent settings.
 
 ### Managed Configs (`dot_config/`)
-Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.
+Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, Rex, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.

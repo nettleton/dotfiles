@@ -1,0 +1,87 @@
+{{- if (and (eq .chezmoi.os "darwin") (or .is_personal_machine .is_work_machine)) -}}
+#!/bin/bash
+# Rex terminal (https://www.superlogical.com/rex/), beside kitty.
+#
+# Rex.app comes from the `rex-app` cask (01 installs it). The cask links the
+# rex CLI to $HOMEBREW_PREFIX/bin/rex and generates its completions. Rex.app
+# updates itself (auto_updates), so brew/safe-upgrade leave its version alone.
+# This script wires it up:
+#
+#   1. ~/.local/bin/rex -> $HOMEBREW_PREFIX/bin/rex. Rex looks for the CLI on
+#      PATH or in ~/.local/bin when another Mac's Rex connects over ssh://,
+#      and a non-interactive ssh session may not have Homebrew on PATH.
+#   2. `rex skill setup --agent claude`: the Rex skill plus the SessionStart
+#      hook that lets Rex resume Claude Code after a restart. The hook goes in
+#      ~/.claude/settings.json; modify_private_settings.json keeps it there.
+#   3. App settings that init.lua can't hold yet (its rex.set only covers
+#      resume rules today): kitty's theme, font and size, and notifications
+#      and sounds off (Program Status shows on tabs only). These are Rex.app's own `client.setting.*` /
+#      `client.theme.import` actions, so they need the app running: it is
+#      opened in the background if it isn't. They are re-applied only when
+#      this script or the theme changes, so a change made in Rex's Settings
+#      sticks until then.
+#
+# theme fingerprint: {{ include "dot_config/kitty/private_current-theme.conf" | sha256sum }}
+#
+# run_onchange_after_: re-runs when this script changes, and when the CLI
+# appears or goes ({{ if stat "/opt/homebrew/bin/rex" }}installed{{ else }}not installed{{ end }} at render time; on
+# the apply that installs the cask it is already there when this runs, so the
+# next apply re-runs it once, harmlessly).
+set -uo pipefail
+
+prefix="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || echo /opt/homebrew)"
+rex_bin="$prefix/bin/rex"
+if [ ! -x "$rex_bin" ]; then
+  echo "rex: $rex_bin not found — skipping (is the rex-app cask installed, or held by the age gate?)"
+  exit 0
+fi
+
+mkdir -p "$HOME/.local/bin"
+ln -sfn "$rex_bin" "$HOME/.local/bin/rex"
+
+# Never let this start a server of its own: Rex.app runs the Mac's server.
+export REX_AUTOSTART=0
+"$rex_bin" skill setup --agent claude \
+  || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
+
+# --- 3. App settings -------------------------------------------------------
+if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+  open -g -a Rex 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    "$rex_bin" client ls -q 2>/dev/null | grep -q . && break
+    sleep 1
+  done
+fi
+if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+  echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (open Rex, then: chezmoi execute-template < ~/.local/share/chezmoi/.chezmoiscripts/run_onchange_after_02-12_configure-rex.sh.tmpl | bash)" >&2
+  exit 0
+fi
+
+failed=0
+setting() { # <action> <json args>
+  "$rex_bin" "do" "$1" --args "$2" >/dev/null 2>&1 || { echo "rex: $1 failed" >&2; failed=1; }
+}
+
+# Theme: kitty's palette, converted by chezmoi (dot_config/rex/themes/).
+setting client.theme.import "{\"path\": \"$HOME/.config/rex/themes/kitty-current.ghostty\"}"
+setting client.setting.interface.appearance.scheme '{"value": "dark"}'
+
+# Font: kitty's font_family and font_size.
+setting client.setting.terminal.typography.font '{"value": "JetBrainsMono Nerd Font Mono"}'
+setting client.setting.terminal.typography.size '{"value": 12}'
+
+# Program Status: no macOS notifications and no sounds, from Rex or from
+# programs inside it. Status only shows on the tabs. The per-status lines
+# also turn notifications/sounds off, so turning the global switches back on
+# in Settings still stays quiet.
+setting client.setting.notifications.activity.system_notifications '{"value": false}'
+setting client.setting.notifications.activity.sounds '{"value": false}'
+setting client.setting.notifications.activity.dock_badge '{"value": false}'
+setting client.setting.notifications.activity.tab_activity '{"value": true}'
+setting client.setting.notifications.macos.terminal_notifications '{"value": false}'
+for status in working blocked error done; do
+  setting "client.setting.notifications.activity.status_$status" '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
+done
+
+[ "$failed" -eq 0 ] && echo "rex: theme, font and notification settings applied"
+{{- end -}}

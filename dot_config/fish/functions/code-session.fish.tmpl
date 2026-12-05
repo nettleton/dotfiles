@@ -1,6 +1,19 @@
-# code-session (cs): turn a kitty tab into a coding session layout — an agent
-# pane with nvim (vsplit) and a shell (hsplit). Also manages parallel sessions
-# in git worktrees that live in a hidden managed root, so ~/sandbox stays clean.
+# code-session (cs): turn a kitty or Rex tab into a coding session layout — an
+# agent pane with nvim (vsplit) and a shell (hsplit). Also manages parallel
+# sessions in git worktrees that live in a hidden managed root, so ~/sandbox
+# stays clean.
+#
+# Terminals: __cs_term picks the backend from the environment (REX_BLOCK, then
+# KITTY_WINDOW_ID). kitty drives everything through `kitty @`; Rex through the
+# `rex` CLI. Pane wiring:
+#   kitty  CODING_SESSION_{AGENT,TERMINAL}_KITTY_WINDOW_ID, nvim socket
+#          /tmp/nvim-<os_window>-<tab>.sock
+#   Rex    CODING_SESSION_{AGENT,NVIM,TERMINAL}_REX_BLOCK, nvim socket
+#          /tmp/nvim-rex-<agent block uuid>.sock
+# A Rex server outlives the app and restores sessions after a restart, but a
+# resumed agent starts with a fresh environment. So on Rex the session's
+# variables are also written to ~/.cache/code-session/rex/<agent uuid>.fish,
+# and conf.d/code-session-rex.fish re-exports them in every pane on startup.
 #
 # Usage:
 #   cs [dir] [agent...]      session for dir (default: cwd). In a repo that has
@@ -145,13 +158,46 @@ function __cs_remove_worktree --description "Remove a managed worktree (resolves
     and echo "code-session: removed worktree $path"
 end
 
-function __cs_open_tab --argument-names dir --description "Open a coding session for dir in a new kitty tab"
+function __cs_open_tab --argument-names dir --description "Open a coding session for dir in a new tab"
     set -l env_args
     if test "$argv[2]" = --resume
         set env_args --env CODING_SESSION_RESUME=1
     end
-    kitty @ launch --type=tab --cwd "$dir" $env_args fish -l -i -C "code-session --build '$dir'"
-    or echo "code-session: failed to open a new tab (is kitty remote control enabled?)"
+    switch (__cs_term)
+        case rex
+            # A new window (Rex's tab) in this terminal's session. The command
+            # goes through the login shell's environment, so PATH is set up.
+            rex window new -s "$REX_BLOCK" --cwd "$dir" $env_args -- \
+                (status fish-path) -l -i -C "code-session --build '$dir'" >/dev/null
+            or echo "code-session: failed to open a new Rex window"
+        case kitty
+            kitty @ launch --type=tab --cwd "$dir" $env_args fish -l -i -C "code-session --build '$dir'"
+            or echo "code-session: failed to open a new tab (is kitty remote control enabled?)"
+        case '*'
+            echo "code-session: not running in kitty or Rex"
+            return 1
+    end
+end
+
+function __cs_rex_dir --description "Where Rex sessions' variables are kept"
+    echo "$HOME/.cache/code-session/rex"
+end
+
+function __cs_rex_uuid --argument-names block --description "A Rex block ID without its block: prefix"
+    string replace -r '^block:' '' -- "$block"
+end
+
+function __cs_json_get --argument-names path --description "Read one value from JSON on stdin; path like block_ids.0"
+    python3 -c '
+import json, sys
+try:
+    v = json.load(sys.stdin)
+    for k in sys.argv[1].split("."):
+        v = v[int(k)] if isinstance(v, list) else v[k]
+    print(v)
+except Exception:
+    sys.exit(1)
+' "$path"
 end
 
 function __cs_new_worktree_session --argument-names slug --description "Create (or reuse) a managed worktree and open it in a new tab"
@@ -178,6 +224,77 @@ function __cs_new_worktree_session --argument-names slug --description "Create (
 end
 
 function __cs_build_layout --argument-names dir --description "Build the splits layout in the current tab and run the agent"
+    switch (__cs_term)
+        case rex
+            __cs_build_layout_rex $argv
+        case kitty
+            __cs_build_layout_kitty $argv
+        case '*'
+            echo "code-session: not running in kitty or Rex"
+            return 1
+    end
+end
+
+function __cs_build_layout_rex --argument-names dir --description "Build the splits layout in this Rex window and run the agent"
+    set -l agent $argv[2..]
+    set -l me $REX_BLOCK
+    set -l uuid (__cs_rex_uuid "$me")
+    set -l nvim_sock "/tmp/nvim-rex-$uuid.sock"
+    set -l title "Coding Session: "(basename "$dir")
+    set -l fish_bin (status fish-path)
+
+    # Every split names its anchor block explicitly (never "the focused
+    # block"), and --focus=false keeps focus in the agent pane: several
+    # windows can be building at once, or you may switch away mid-build.
+    # --env is saved with the terminal, so the nvim and terminal panes keep
+    # their role across a Rex server restart.
+    set -l common --cwd "$dir" --focus=false \
+        --env TEAMCITY_RO=1 \
+        --env CODING_SESSION_AGENT_REX_BLOCK=$me \
+        --env CODING_SESSION_NVIM_SOCK=$nvim_sock
+
+    set -l nvim_block (rex split --json -b "$me" --split right $common \
+        --env CODING_SESSION_ROLE=nvim \
+        -- $fish_bin -l -i -C "nvim --listen $nvim_sock" | __cs_json_get block_ids.0)
+    if test -z "$nvim_block"
+        echo "code-session: failed to split this Rex window for nvim"
+        return 1
+    end
+
+    set -l terminal_block (rex split --json -b "$nvim_block" --split below $common \
+        --env CODING_SESSION_ROLE=terminal | __cs_json_get block_ids.0)
+    if test -z "$terminal_block"
+        echo "code-session: failed to split this Rex window for the terminal"
+    end
+
+    rex window rename "$title" >/dev/null 2>&1
+
+    # The session's wiring, for csx and for panes that come back after a
+    # server restart (conf.d/code-session-rex.fish sources it).
+    set -l reg (__cs_rex_dir)
+    mkdir -p "$reg"
+    # Drop files for sessions that are long gone (csx removes its own).
+    find "$reg" -type f -mtime +30 -delete 2>/dev/null
+    printf 'set -gx %s %s\n' \
+        CODING_SESSION_AGENT_REX_BLOCK (string escape -- "$me") \
+        CODING_SESSION_NVIM_REX_BLOCK (string escape -- "$nvim_block") \
+        CODING_SESSION_TERMINAL_REX_BLOCK (string escape -- "$terminal_block") \
+        CODING_SESSION_NVIM_SOCK (string escape -- "$nvim_sock") \
+        CODING_SESSION_TITLE (string escape -- "$title") \
+        CODING_SESSION_DIR (string escape -- "$dir") >"$reg/$uuid.fish"
+    tty >"$reg/$uuid.tty" 2>/dev/null
+
+    # Export session variables into this shell before running the agent
+    source "$reg/$uuid.fish"
+    set -gx CODING_SESSION_ROLE agent
+    set -gx TEAMCITY_RO 1
+
+    # Run the agent as a child so the shell remains when it exits
+    cd "$dir"
+    $agent
+end
+
+function __cs_build_layout_kitty --argument-names dir --description "Build the splits layout in the current kitty tab and run the agent"
     set -l agent $argv[2..]
 
     # Get this tab's OS-window and tab IDs from kitty.
@@ -240,7 +357,7 @@ for osw in data:
     $agent
 end
 
-function code-session -d "Turn a kitty tab into a coding session layout; manage worktree sessions"
+function code-session -d "Turn a kitty or Rex tab into a coding session layout; manage worktree sessions"
     # ---- subcommands / flags ----
     switch "$argv[1]"
         case list --list
@@ -263,7 +380,7 @@ function code-session -d "Turn a kitty tab into a coding session layout; manage 
                 set -l main (__cs_main_worktree)
                 test -n "$main"; and set tgtpath (__cs_root)/(basename "$main")-(__cs_slugify "$tgt")
             end
-            if test -n "$cur"; and test "$cur" = "$tgtpath"; and set -q KITTY_WINDOW_ID
+            if test -n "$cur"; and test "$cur" = "$tgtpath"; and __cs_term >/dev/null
                 code-session-close --rm
             else
                 __cs_remove_worktree $rest
@@ -315,6 +432,9 @@ function code-session -d "Turn a kitty tab into a coding session layout; manage 
         if not set -q CODING_SESSION_ROLE; or test "$CODING_SESSION_ROLE" = agent
             cd "$dir"
             $agent
+        else if test (__cs_term) = rex; and set -q CODING_SESSION_AGENT_REX_BLOCK
+            rex block focus "$CODING_SESSION_AGENT_REX_BLOCK" 2>/dev/null
+            or echo "code-session: already inside this coding session ($CODING_SESSION_ROLE pane)"
         else if set -q CODING_SESSION_AGENT_KITTY_WINDOW_ID
             kitty @ focus-window --match id:$CODING_SESSION_AGENT_KITTY_WINDOW_ID 2>/dev/null
             or echo "code-session: already inside this coding session ($CODING_SESSION_ROLE pane)"

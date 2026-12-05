@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Claude Code hook: record what this agent is doing so the Alfred `cs` script
 # filter (Kitty workflow) can show every kitty coding session at a glance —
-# working / needs input / idle, and for how long.
+# working / needs input / idle, and for how long. In Rex it also reports the
+# state to the terminal with the Program Status Protocol (OSC 7501), which Rex
+# shows on the tab and in its session picker.
 #
 # One script handles every event (the event name comes in the stdin payload):
 #   SessionStart      -> idle        (new / resumed / cleared session)
@@ -16,14 +18,27 @@
 #   Stop              -> idle        (notes background shells still running)
 #   SessionEnd        -> state file removed, tab glyph cleared
 #
-# State lives in ~/.cache/code-session/state/<KITTY_WINDOW_ID>.json. The
-# settings.json command guards on KITTY_WINDOW_ID so non-kitty sessions (the
-# desktop app, IDEs) never even start python; this script re-checks anyway.
+# State lives in ~/.cache/code-session/state/<KITTY_WINDOW_ID>.json for kitty
+# and ~/.cache/code-session/rex-state/<REX_BLOCK uuid>.json for Rex (a separate
+# directory, so readers that expect kitty window ids aren't handed Rex files).
+# The settings.json command guards on KITTY_WINDOW_ID/REX_BLOCK so sessions in
+# neither terminal (the desktop app, IDEs) never even start python; this
+# script re-checks anyway. REX_BLOCK wins when both are set: a Rex server
+# started from a kitty shell passes KITTY_WINDOW_ID down to its terminals.
+#
+# Program Status (Rex only; kitty would just ignore the sequence):
+#   working -> working, needs_input -> blocked (kind=question for
+#   AskUserQuestion, permission otherwise), Stop -> done (the reply is ready
+#   and unseen; Rex keeps it until you look), other idle -> idle,
+#   SessionEnd -> clear. The sequence is written to the agent's terminal:
+#   /dev/tty, or failing that the tty of the nearest ancestor that has one.
+#   Set CODE_SESSION_PROGRAM_STATUS=0 to turn it off.
 #
 # Tab glyph: in a `cs` agent pane (CODING_SESSION_ROLE=agent) the tab title
 # gets a trailing state glyph — "Coding Session: foo ⏳". The prefix is kept
 # so csx and other title matchers still work. Set CODE_SESSION_TAB_GLYPH=0 to
-# turn that off.
+# turn that off. In Rex it is off by default (Rex shows the Program Status on
+# the tab already); CODE_SESSION_TAB_GLYPH=1 turns it on there.
 #
 # Debugging: `touch ~/.cache/code-session/debug` appends every raw payload to
 # ~/.cache/code-session/hook-debug.log; delete the file to stop.
@@ -44,6 +59,8 @@ BASE_DIR = os.path.expanduser("~/.cache/code-session")
 STATE_DIR = os.path.join(BASE_DIR, "state")
 DEBUG_FLAG = os.path.join(BASE_DIR, "debug")
 DEBUG_LOG = os.path.join(BASE_DIR, "hook-debug.log")
+
+REX_STATE_DIR = os.path.join(BASE_DIR, "rex-state")
 
 TITLE_PREFIX = "Coding Session:"
 GLYPHS = {"working": "⏳", "needs_input": "✋", "idle": "✓"}
@@ -102,19 +119,24 @@ def pid_alive(pid):
 
 def prune():
     """Drop state files left behind by a kitty that is gone, or very old ones."""
-    try:
-        now = time.time()
-        for name in os.listdir(STATE_DIR):
+    now = time.time()
+    for d in (STATE_DIR, REX_STATE_DIR):
+        try:
+            names = os.listdir(d)
+        except Exception:
+            continue
+        for name in names:
             if not name.endswith(".json"):
                 continue
-            p = os.path.join(STATE_DIR, name)
-            d = load(p)
-            kp = d.get("kitty_pid")
-            old = now - float(d.get("updated") or 0) > STALE_SECONDS
-            if old or (kp and not pid_alive(kp)):
-                os.unlink(p)
-    except Exception:
-        pass
+            try:
+                p = os.path.join(d, name)
+                st = load(p)
+                kp = st.get("kitty_pid")
+                old = now - float(st.get("updated") or 0) > STALE_SECONDS
+                if old or (kp and not pid_alive(kp)):
+                    os.unlink(p)
+            except Exception:
+                pass
 
 
 def describe_tool(name, inp):
@@ -196,10 +218,14 @@ def current_tab_title(wid):
     return None
 
 
-def base_title(st, wid, project_dir):
+def base_title(term, st, wid, project_dir):
     if st.get("base_title"):
         return st["base_title"]
-    t = current_tab_title(wid)
+    if term == "rex":
+        # code-session exports the title it gave the window.
+        t = os.environ.get("CODING_SESSION_TITLE", "")
+    else:
+        t = current_tab_title(wid)
     if t:
         t = GLYPH_SUFFIX_RE.sub("", t)
     if not t or not t.startswith(TITLE_PREFIX):
@@ -207,15 +233,149 @@ def base_title(st, wid, project_dir):
     return t
 
 
-def set_title(wid, base, state):
+def set_title(term, wid, base, state):
     glyph = GLYPHS.get(state or "", "")
     title = "%s %s" % (base, glyph) if glyph else base
-    kitty("set-tab-title", "--match", "window_id:%s" % wid, title)
+    if term == "rex":
+        # The window holding REX_BLOCK, which this hook inherits from the agent.
+        rex("window", "rename", title)
+    else:
+        kitty("set-tab-title", "--match", "window_id:%s" % wid, title)
+
+
+def rex_bin():
+    for c in (
+        os.path.join(os.environ.get("REX_BIN_DIR", ""), "rex") if os.environ.get("REX_BIN_DIR") else None,
+        shutil.which("rex"),
+    ):
+        if c and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def rex(*args):
+    r = rex_bin()
+    if not r:
+        return
+    try:
+        subprocess.run(
+            [r, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+    except Exception:
+        pass
+
+
+def b64(text):
+    import base64
+
+    return base64.b64encode(text.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def clip_utf8(text, limit):
+    """Shorten text so its UTF-8 encoding fits in limit bytes."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[: limit - 3].decode("utf-8", "ignore") + "…"
+
+
+def program_status_sequence(state, msg="", kind=""):
+    """An OSC 7501 report. msg must be one line with no control characters;
+    the spec caps it at 2048 bytes decoded, so it is clipped well below."""
+    pairs = ["state=" + state]
+    if state == "clear":
+        return "\x1b]7501;state=clear\x1b\\"
+    pairs.append("app=claude-code")
+    if kind and state == "blocked":
+        pairs.append("kind=" + kind)
+    msg = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", msg or "").strip()
+    if msg:
+        pairs.append("msg=" + b64(clip_utf8(msg, 400)))
+    return "\x1b]7501;" + ":".join(pairs) + "\x1b\\"
+
+
+def terminal_tty():
+    """Open the agent's terminal for writing: /dev/tty if this hook still has
+    the controlling terminal, otherwise the tty of the nearest ancestor that
+    has one (Claude Code itself)."""
+    try:
+        return os.open("/dev/tty", os.O_WRONLY | os.O_NOCTTY)
+    except Exception:
+        pass
+    pid = os.getppid()
+    for _ in range(8):
+        if pid <= 1:
+            break
+        try:
+            out = subprocess.run(
+                ["ps", "-o", "tty=,ppid=", "-p", str(pid)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+            ).stdout.split()
+        except Exception:
+            return None
+        if len(out) < 2:
+            return None
+        tty, ppid = out[0], out[1]
+        if tty not in ("?", "??", "-"):
+            dev = tty if tty.startswith("/dev/") else "/dev/" + tty
+            try:
+                return os.open(dev, os.O_WRONLY | os.O_NOCTTY)
+            except Exception:
+                return None
+        pid = int(ppid) if ppid.isdigit() else 0
+    return None
+
+
+def report_program_status(state, msg="", kind=""):
+    if os.environ.get("CODE_SESSION_PROGRAM_STATUS", "1") == "0":
+        return
+    fd = terminal_tty()
+    if fd is None:
+        return
+    try:
+        # One write, so the sequence can't be split by Claude Code's own output.
+        os.write(fd, program_status_sequence(state, msg, kind).encode("ascii"))
+    except Exception:
+        pass
+    finally:
+        os.close(fd)
+
+
+def psp_for(event, state, st, tool=""):
+    """Map the hook's state to a Program Status report: (state, msg, kind)."""
+    if event == "SessionEnd":
+        return ("clear", "", "")
+    if state == "working":
+        return ("working", st.get("last_tool") or st.get("prompt") or "", "")
+    if state == "needs_input":
+        note = st.get("notification") or "needs input"
+        name = (st.get("last_tool") or "").split(":", 1)[0]
+        kind = "question" if (tool or name) == "AskUserQuestion" else "permission"
+        return ("blocked", note, kind)
+    if event == "Stop":
+        return ("done", st.get("last_reply") or "", "")
+    return ("idle", "", "")
 
 
 def main():
+    rex_block = os.environ.get("REX_BLOCK", "")
     wid = os.environ.get("KITTY_WINDOW_ID", "")
-    if not wid.isdigit():
+    if rex_block:
+        term = "rex"
+        key = re.sub(r"^block:", "", rex_block)
+        if not re.match(r"^[A-Za-z0-9_.-]+$", key):
+            return
+    elif wid.isdigit():
+        term = "kitty"
+        key = wid
+    else:
         return
     raw = sys.stdin.read()
     try:
@@ -228,13 +388,13 @@ def main():
     if os.path.exists(DEBUG_FLAG):
         try:
             with open(DEBUG_LOG, "a") as f:
-                f.write("%s wid=%s %s\n" % (time.strftime("%H:%M:%S"), wid, raw.strip()))
+                f.write("%s %s=%s %s\n" % (time.strftime("%H:%M:%S"), term, key, raw.strip()))
         except Exception:
             pass
 
     event = data.get("hook_event_name") or (sys.argv[1] if len(sys.argv) > 1 else "")
-    path = os.path.join(STATE_DIR, wid + ".json")
-    kitty_pid = os.environ.get("KITTY_PID", "")
+    path = os.path.join(REX_STATE_DIR if term == "rex" else STATE_DIR, key + ".json")
+    kitty_pid = os.environ.get("KITTY_PID", "") if term == "kitty" else ""
     session_id = data.get("session_id") or ""
 
     prev = load(path)
@@ -247,7 +407,10 @@ def main():
         prev = {}
 
     is_agent_pane = os.environ.get("CODING_SESSION_ROLE") == "agent"
-    glyphs_on = is_agent_pane and os.environ.get("CODE_SESSION_TAB_GLYPH", "1") != "0"
+    # Rex already shows the reported status on the tab, so the glyph is off
+    # there unless asked for (CODE_SESSION_TAB_GLYPH=1).
+    glyph_default = "0" if term == "rex" else "1"
+    glyphs_on = is_agent_pane and os.environ.get("CODE_SESSION_TAB_GLYPH", glyph_default) != "0"
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
 
     if event == "SessionEnd":
@@ -256,7 +419,9 @@ def main():
         except Exception:
             pass
         if glyphs_on and prev.get("base_title"):
-            set_title(wid, prev["base_title"], None)
+            set_title(term, wid, prev["base_title"], None)
+        if term == "rex":
+            report_program_status("clear")
         return
 
     now = time.time()
@@ -341,20 +506,35 @@ def main():
             "since": now if changed or not prev.get("since") else prev["since"],
             "updated": now,
             "event": event,
-            "kitty_window_id": int(wid),
-            "kitty_pid": kitty_pid,
+            "terminal": term,
             "session_id": session_id or prev.get("session_id", ""),
             "cwd": data.get("cwd") or prev.get("cwd") or "",
             "project_dir": project_dir,
             "agent_pane": is_agent_pane,
         }
     )
+    if term == "kitty":
+        st.update({"kitty_window_id": int(wid), "kitty_pid": kitty_pid})
+    else:
+        st["rex_block"] = rex_block
     if data.get("permission_mode"):
         st["permission_mode"] = data["permission_mode"]
 
     if glyphs_on and (changed or event == "SessionStart" or not st.get("base_title")):
-        st["base_title"] = base_title(st, wid, project_dir)
-        set_title(wid, st["base_title"], state)
+        st["base_title"] = base_title(term, st, wid, project_dir)
+        set_title(term, wid, st["base_title"], state)
+
+    if term == "rex":
+        # Re-report on every change of state, and on Stop even if the hook
+        # already thought it was idle (a reply is still a new result).
+        psp = psp_for(event, state, st, data.get("tool_name") or "")
+        if psp != tuple(prev.get("psp") or ()) or event == "Stop":
+            # Don't let Notification(idle_prompt) turn an unseen "done" back
+            # into "idle": Rex would drop the result before you looked at it.
+            if not (psp[0] == "idle" and (prev.get("psp") or [""])[0] == "done"
+                    and event == "Notification"):
+                report_program_status(*psp)
+                st["psp"] = list(psp)
 
     save(path, st)
 

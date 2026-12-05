@@ -1,0 +1,10 @@
+# Rex terminal (https://www.superlogical.com/rex/). See CLAUDE.md "Rex".
+rex:
+  # Add the Rex for iOS SSH key to ~/.ssh/authorized_keys. Create the key in
+  # the app (Settings > Remote Hosts > SSH Key), save its public key in the
+  # 1Password personal vault as an item named "Rex iOS SSH key" (field
+  # "public key"), then flip these on. Off until that item exists, since
+  # apply fails on a missing 1Password reference.
+  ios_ssh_key:
+    personal: false
+    work: false
