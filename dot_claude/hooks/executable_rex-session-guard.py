@@ -1,36 +1,58 @@
 #!/usr/bin/env python3
-"""PreToolUse hook (Bash): Claude may read or type into one Rex terminal only.
+"""PreToolUse hook (Bash): Claude may read or type only into its own Rex panes.
 
 Registered for every Claude Code session (.chezmoitemplates/claude/
 code-session-hooks.json), not just while a skill is loaded, because any
 session can reach the Rex server on this Mac.
 
 The rex commands that read a pane's contents or send it input (capture,
-send, send-key, block call, block stream, and their `rex block` forms) are
-allowed only when every target is the coding session's terminal pane,
-$CODING_SESSION_TERMINAL_REX_BLOCK, named explicitly with -b/--block.
+send, send-key, block call, block stream, and their `rex block` forms; `rex
+do` with a terminal block action such as com.superlogical.terminal.write)
+are allowed only when every target, named explicitly with -b/--block, is
+  - the coding session's terminal pane, $CODING_SESSION_TERMINAL_REX_BLOCK, or
+  - a pane Claude made for itself: its Rex label starts with "claude-"
+    (`rex split|run --label claude-<name>`), checked with `rex block inspect`.
 Anything else is refused, including:
   - no -b (rex would fall back to $REX_BLOCK or the focused pane),
+  - a -b value the hook can't resolve, such as "$server_block",
   - -s/--session or -w/--window (they pick a pane some other way),
   - -S/--server (another Mac's server),
-  - any rex content command outside a Rex coding session.
+  - Lua scripts (`rex do -e`, `rex do script.lua`, `rex do -`), which can
+    reach any pane, and the raw API methods that do the same
+    (`rex api call block.method|block.event|client.key|client.action|
+    data.connect`).
 
-Other rex commands (ls, inspect, ...) pass through to the normal permission
-rules. This is a guard against mistakes, not a sandbox: it reads the command
-line, so a rex call hidden in a script, `sh -c '...'` or an alias isn't seen.
+The rex skill that `rex skill setup` installs has Claude make panes of its
+own and work in them; with the label, that keeps working, while the user's
+own panes stay out of reach.
+
+Other rex commands (ls, inspect, split, ...) pass through to the normal
+permission rules. This is a guard against mistakes, not a sandbox: it reads
+the command line, so a rex call hidden in a script, `sh -c '...'` or an alias
+isn't seen, and a label is only a convention.
 
 Exit 0 = allow, exit 2 = block (the reason on stderr goes back to Claude).
 """
 import json
 import os
 import shlex
+import subprocess
 import sys
 
 VAR = "CODING_SESSION_TERMINAL_REX_BLOCK"
 CONTENT = {"capture", "send", "send-key"}
 BLOCK_CONTENT = {"capture", "send", "send-key", "call", "stream"}
+# `rex do` actions that act on a terminal block (read it, type into it, ...).
+TERMINAL_ACTION = "com.superlogical.terminal."
+# Server API methods that reach into any block.
+API_CONTENT = {"block.event", "block.method", "client.key", "client.action",
+               "data.connect"}
+OWN_LABEL = "claude-"
 VALUE_OPTS = {"-b", "--block", "-s", "--session", "-w", "--window",
-              "-S", "--server", "--format", "--action", "-C", "--client"}
+              "-S", "--server", "--format", "--action", "-C", "--client",
+              "--args", "--origin", "--for", "-a", "--label", "--split",
+              "--ratio", "-c", "--cwd", "--shell", "--env", "--timeout",
+              "--color"}
 SEPARATORS ={";", "&", "&&", "|", "||", "(", ")", "\n"}
 
 
@@ -71,6 +93,23 @@ def option(arg, short, long):
     return False, None
 
 
+def resolve(target):
+    """(block id, label) of a -b value, via `rex block inspect`, or None."""
+    try:
+        out = subprocess.run(
+            ["rex", "block", "inspect", target, "--json"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            env=dict(os.environ, REX_AUTOSTART="0"),
+        )
+        b = json.loads(out.stdout)["block"]
+        return b.get("block_id") or "", b.get("label") or ""
+    except Exception:
+        return None
+
+
 def check(args):
     """args: the words after `rex`. Returns a reason to block, or None."""
     # The non-option words (subcommand, positionals), skipping the values of
@@ -93,13 +132,31 @@ def check(args):
     elif words[0] in CONTENT:
         sub = words[0]
         name = "rex " + sub
+    elif words[0] == "do":
+        sub = "do"
+        act = words[1] if len(words) > 1 else ""
+        if "-" in args or any(option(a, "-e", "--eval")[0] for a in args) \
+                or "/" in act or act.endswith(".lua"):
+            return ("rex do: Lua scripts can reach any pane, so they aren't "
+                    "allowed; use rex capture/send -b on your own pane")
+        if not act.startswith(TERMINAL_ACTION):
+            return None
+        name = "rex do " + act
+    elif words[0] == "api" and len(words) > 2 and words[1] == "call":
+        if words[2] in API_CONTENT:
+            return ("rex api call %s can reach any pane; use rex capture/send/"
+                    "block call -b on your own pane instead" % words[2])
+        return None
     else:
         return None
 
     allowed = os.environ.get(VAR, "")
-    if not allowed:
-        return "%s is only allowed in a Rex coding session (no $%s)" % (name, VAR)
-    ok = {allowed, "$" + VAR, "${%s}" % VAR}
+    ok = {allowed, "$" + VAR, "${%s}" % VAR} if allowed else set()
+    how = ("-b with this session's terminal (\"$%s\") or a pane you made "
+           "with --label %s<name> (target it by that label)" % (VAR, OWN_LABEL)
+           if allowed else
+           "-b with a pane you made with --label %s<name> (`rex split|run "
+           "--label %s<name>`; target it by that label)" % (OWN_LABEL, OWN_LABEL))
 
     targets = []
     i = 0
@@ -108,7 +165,7 @@ def check(args):
         nxt = args[i + 1] if i + 1 < len(args) else None
         for short, long in (("-s", "--session"), ("-w", "--window"), ("-S", "--server")):
             if option(a, short, long)[0]:
-                return "%s: %s isn't allowed; target the session terminal with -b \"$%s\"" % (name, a.split("=")[0], VAR)
+                return "%s: %s isn't allowed; use %s" % (name, a.split("=")[0], how)
         hit, val = option(a, "-b", "--block")
         if hit:
             if val is None:
@@ -125,10 +182,19 @@ def check(args):
         targets += pos
 
     if not targets:
-        return "%s needs -b \"$%s\" (without it rex picks $REX_BLOCK or the focused pane)" % (name, VAR)
+        return "%s needs %s (without -b rex picks $REX_BLOCK or the focused pane)" % (name, how)
     for t in targets:
-        if t not in ok:
-            return "%s target %s isn't this session's terminal (%s)" % (name, t, allowed)
+        if t in ok:
+            continue
+        if "$" in t or "`" in t:
+            return "%s: can't check the target %s before it runs; use %s" % (name, t, how)
+        r = resolve(t)
+        if r is None:
+            return "%s: no Rex block %s (rex block inspect failed)" % (name, t)
+        block_id, label = r
+        if (allowed and block_id == allowed) or label.startswith(OWN_LABEL):
+            continue
+        return "%s target %s isn't yours (label %r); use %s" % (name, t, label, how)
     return None
 
 

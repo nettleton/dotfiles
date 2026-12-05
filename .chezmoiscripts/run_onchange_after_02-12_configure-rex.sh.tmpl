@@ -45,21 +45,31 @@ export REX_AUTOSTART=0
   || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
 
 # --- 3. App settings -------------------------------------------------------
-if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+# The Mac app's client ID. `client ls -q` also lists clients whose connection
+# is lost (a quit app lingers for a while), so filter on connection_state, and
+# pass -C so the settings go to this app rather than whichever client rex picks.
+app_client() {
+  "$rex_bin" client ls --json 2>/dev/null | /opt/homebrew/bin/jq -r \
+    '[.clients[] | select(.info.kind == "app" and .info.platform == "macos"
+      and .connection_state == "connected")][0].client_id // empty' 2>/dev/null
+}
+client="$(app_client)"
+if [ -z "$client" ]; then
   open -g -a Rex 2>/dev/null || true
   for _ in $(seq 1 30); do
-    "$rex_bin" client ls -q 2>/dev/null | grep -q . && break
+    client="$(app_client)"
+    [ -n "$client" ] && break
     sleep 1
   done
 fi
-if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+if [ -z "$client" ]; then
   echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (open Rex, then: chezmoi execute-template < ~/.local/share/chezmoi/.chezmoiscripts/run_onchange_after_02-12_configure-rex.sh.tmpl | bash)" >&2
   exit 0
 fi
 
 failed=0
 setting() { # <action> <json args>
-  "$rex_bin" "do" "$1" --args "$2" >/dev/null 2>&1 || { echo "rex: $1 failed" >&2; failed=1; }
+  "$rex_bin" "do" -C "$client" "$1" --args "$2" >/dev/null 2>&1 || { echo "rex: $1 failed" >&2; failed=1; }
 }
 
 # Theme: kitty's palette, converted by chezmoi (dot_config/rex/themes/).

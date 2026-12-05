@@ -253,9 +253,12 @@ function __cs_build_layout_rex --argument-names dir --description "Build the spl
         --env CODING_SESSION_AGENT_REX_BLOCK=$me \
         --env CODING_SESSION_NVIM_SOCK=$nvim_sock
 
+    # Commands run from -C get fish's own process group unless job control
+    # is on, so Rex would see fish, not nvim, as the foreground program and
+    # its nvim resume rule wouldn't bring nvim back after a server restart.
     set -l nvim_block (rex split --json -b "$me" --split right $common \
         --env CODING_SESSION_ROLE=nvim \
-        -- $fish_bin -l -i -C "nvim --listen $nvim_sock" | __cs_json_get block_ids.0)
+        -- $fish_bin -l -i -C "status job-control full; nvim --listen $nvim_sock" | __cs_json_get block_ids.0)
     if test -z "$nvim_block"
         echo "code-session: failed to split this Rex window for nvim"
         return 1

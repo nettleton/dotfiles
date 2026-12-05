@@ -31,8 +31,6 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 {{- if or .is_wife_machine .is_child_machine }}
 # Rex is set up on the primary user's personal and work machines only.
 .config/rex
-{{- end }}
-{{- if or .is_wife_machine .is_child_machine }}
 # MailMate is only used on the primary user's personal/work machines; its
 # bundle config has no purpose on the wife/child machines.
 .config/calendar-cli-mmbundle/config.fish

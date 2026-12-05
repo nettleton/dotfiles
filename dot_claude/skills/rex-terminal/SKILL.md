@@ -13,9 +13,10 @@ and `$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID` instead.)
 
 Always pass the block explicitly with `-b`. A hook that runs in every Claude
 Code session (`~/.claude/hooks/rex-session-guard.py`) refuses `rex capture`,
-`send`, `send-key`, `block call` and `block stream` unless every target is
-`-b "$CODING_SESSION_TERMINAL_REX_BLOCK"`: no other pane, no `-s`/`-w`/`-S`,
-and nothing outside a Rex coding session.
+`send`, `send-key`, `block call`, `block stream` and terminal `rex do` actions
+unless every target is `-b "$CODING_SESSION_TERMINAL_REX_BLOCK"` or a pane you
+made yourself with `--label claude-<name>`: no other pane, no `-s`/`-w`/`-S`,
+no Lua (`rex do -e`).
 
 ## Prerequisites
 
@@ -27,14 +28,15 @@ If empty, there is no Rex coding session terminal pane available.
 
 ## Sending Commands
 
-`--submit` pastes the text and presses Enter as one piece of input:
+`send` types the text without running it; press Enter with `send-key`:
 
 ```bash
-rex block send -b "$CODING_SESSION_TERMINAL_REX_BLOCK" --submit 'make test'
+rex block send -b "$CODING_SESSION_TERMINAL_REX_BLOCK" 'make test' &&
+  rex block send-key -b "$CODING_SESSION_TERMINAL_REX_BLOCK" enter
 ```
 
-Without `--submit`, the text is typed but not run, so the user can review it
-first. To press keys, such as interrupting a running command:
+Leave out the `send-key` to let the user review the command first. To press
+other keys, such as interrupting a running command:
 
 ```bash
 rex block send-key -b "$CODING_SESSION_TERMINAL_REX_BLOCK" ctrl+c
