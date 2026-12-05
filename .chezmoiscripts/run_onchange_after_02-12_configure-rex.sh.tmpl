@@ -45,13 +45,20 @@ export REX_AUTOSTART=0
   || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
 
 # --- 3. App settings -------------------------------------------------------
-# The Mac app's client ID. `client ls -q` also lists clients whose connection
-# is lost (a quit app lingers for a while), so filter on connection_state, and
-# pass -C so the settings go to this app rather than whichever client rex picks.
+# This Mac's Rex.app client: the connection the Rex.app process itself made
+# over the local socket (principal.pid). Client IDs are new on every
+# connection and the label is just the computer name, so the pid is what
+# tells this app apart from another Mac's Rex.app attached to this server.
+# `client ls -q` also lists lost connections, hence connection_state; -C
+# then sends every setting to exactly this client.
 app_client() {
-  "$rex_bin" client ls --json 2>/dev/null | /opt/homebrew/bin/jq -r \
-    '[.clients[] | select(.info.kind == "app" and .info.platform == "macos"
-      and .connection_state == "connected")][0].client_id // empty' 2>/dev/null
+  local pid
+  pid="$(pgrep -U "$UID" -xf /Applications/Rex.app/Contents/MacOS/Rex | head -n 1)"
+  [ -n "$pid" ] || return 0
+  "$rex_bin" client ls --json 2>/dev/null | /opt/homebrew/bin/jq -r --argjson pid "$pid" \
+    '[.clients[] | select(.info.kind == "app" and .principal.transport == "unix"
+      and .principal.pid == $pid and .connection_state == "connected")]
+     | if length == 1 then .[0].client_id else empty end' 2>/dev/null
 }
 client="$(app_client)"
 if [ -z "$client" ]; then
