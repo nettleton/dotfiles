@@ -14,8 +14,8 @@
 #      hook that lets Rex resume Claude Code after a restart. The hook goes in
 #      ~/.claude/settings.json; modify_private_settings.json keeps it there.
 #   3. App settings that init.lua can't hold yet (its rex.set only covers
-#      resume rules today): kitty's theme, font and size, and which Program
-#      Status states notify. These are Rex.app's own `client.setting.*` /
+#      resume rules today): kitty's theme, font and size, and notifications
+#      and sounds off (Program Status shows on tabs only). These are Rex.app's own `client.setting.*` /
 #      `client.theme.import` actions, so they need the app running: it is
 #      opened in the background if it isn't. They are re-applied only when
 #      this script or the theme changes, so a change made in Rex's Settings
@@ -70,13 +70,18 @@ setting client.setting.interface.appearance.scheme '{"value": "dark"}'
 setting client.setting.terminal.typography.font '{"value": "JetBrainsMono Nerd Font Mono"}'
 setting client.setting.terminal.typography.size '{"value": 12}'
 
-# Program Status notifications. Rex sends them itself for programs in the
-# background; no separate notifier is needed. Claude Code reports `done` at
-# the end of every turn, so that one only badges the tab.
-setting client.setting.notifications.activity.system_notifications '{"value": true}'
-setting client.setting.notifications.activity.status_blocked '{"notifications": true, "sound": true, "sound_name": "attention", "tabs": true, "dock_badge": true}'
-setting client.setting.notifications.activity.status_error '{"notifications": true, "sound": true, "sound_name": "error", "tabs": true, "dock_badge": true}'
-setting client.setting.notifications.activity.status_done '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
+# Program Status: no macOS notifications and no sounds, from Rex or from
+# programs inside it. Status only shows on the tabs. The per-status lines
+# also turn notifications/sounds off, so turning the global switches back on
+# in Settings still stays quiet.
+setting client.setting.notifications.activity.system_notifications '{"value": false}'
+setting client.setting.notifications.activity.sounds '{"value": false}'
+setting client.setting.notifications.activity.dock_badge '{"value": false}'
+setting client.setting.notifications.activity.tab_activity '{"value": true}'
+setting client.setting.notifications.macos.terminal_notifications '{"value": false}'
+for status in working blocked error done; do
+  setting "client.setting.notifications.activity.status_$status" '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
+done
 
 [ "$failed" -eq 0 ] && echo "rex: theme, font and notification settings applied"
 {{- end -}}

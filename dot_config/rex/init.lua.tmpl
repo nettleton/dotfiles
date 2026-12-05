@@ -31,6 +31,19 @@ rex.bind("shift+cmd+down", "client.prompt.next")
 rex.bind("alt+cmd+enter", "pane.split.auto")
 rex.bind("ctrl+alt+cmd+c", "pane.close")
 
+-- Resize panes from the keyboard: cmd+r, as kitty's start_resizing_window.
+-- Arrows move the divider 5%, shift+arrows 15%, = evens out the panes,
+-- Enter or Escape leaves. Exclusive, so nothing gets typed into the pane.
+-- https://www.superlogical.com/rex/docs/customize/key-modes
+rex.mode("resize", { exclusive = true })
+rex.bind("cmd+r", "client.mode.enter", { name = "resize" })
+for _, dir in ipairs({ "left", "right", "up", "down" }) do
+  rex.bind("resize/" .. dir, "pane.resize", { direction = dir })
+  rex.bind("resize/shift+" .. dir, "pane.resize", { direction = dir, amount = 15 })
+end
+rex.bind("resize/=", "pane.balance")
+rex.bind("resize/enter", "client.mode.exit")
+
 ---------------------------------------------------------------------------
 -- Resume rules: what comes back after the Rex server restarts.
 -- https://www.superlogical.com/rex/docs/customize/resume-rules
