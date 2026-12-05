@@ -20,10 +20,20 @@
 # Any hook group whose command mentions code-session-state.py is ours: it is
 # removed and re-added, so the merge is idempotent. If the result equals the
 # current file, the original bytes are echoed back so chezmoi sees no change.
+#
+# Rex: `rex skill setup` (or the app's "Install Rex for Agents") adds its own
+# SessionStart hook to this file; it tells Claude Code which Rex session and
+# terminal it runs in, and reports the session so Rex can resume it after a
+# restart. Hook groups whose command runs a `rex` binary are carried over from
+# the current file on personal machines too, so apply doesn't strip them.
 import json
+import re
 import sys
 
 OURS = "code-session-state.py"
+# A command that runs a program named rex: "rex …", "/path/to/rex …", or a
+# quoted path to it.
+REX_HOOK = re.compile(r"""(^|[\s/'"])rex(['"]?\s|['"]?$)""")
 
 HOOKS = json.loads({{ include ".chezmoitemplates/claude/code-session-hooks.json" | toJson }})
 {{ if .is_work_machine -}}
@@ -31,6 +41,23 @@ BASE = None  # work machine: merge into the existing (devai-owned) file
 {{- else -}}
 BASE = json.loads({{ include ".chezmoitemplates/claude/settings.json" | toJson }})
 {{- end }}
+
+
+def rex_groups(settings):
+    """Hook groups in settings whose commands run rex, by event."""
+    out = {}
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    if not isinstance(hooks, dict):
+        return out
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            continue
+        for g in groups:
+            cmds = [h.get("command", "") for h in (g.get("hooks") or [])
+                    if isinstance(g, dict) and isinstance(h, dict)]
+            if any(REX_HOOK.search(c or "") for c in cmds):
+                out.setdefault(event, []).append(g)
+    return out
 
 
 def merge_hooks(settings):
@@ -69,7 +96,12 @@ def main():
         # A second parse, so `current` stays untouched for the comparison.
         settings = json.loads(current_raw) if current is not None else {}
     else:
-        settings = BASE
+        settings = json.loads(json.dumps(BASE))
+        # Keep Rex's hooks from the file on disk (see the header).
+        if isinstance(current, dict):
+            hooks = settings.setdefault("hooks", {})
+            for event, groups in rex_groups(current).items():
+                hooks.setdefault(event, []).extend(groups)
     merged = merge_hooks(settings)
     if isinstance(current, dict) and merged == current:
         sys.stdout.write(current_raw)

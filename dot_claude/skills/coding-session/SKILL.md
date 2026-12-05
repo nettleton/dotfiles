@@ -1,13 +1,13 @@
 ---
 name: coding-session
-description: Manage and understand the kitty coding session layout. Use when the user asks about the coding session, its panes, or how to interact with nvim or the terminal from within the session.
+description: Manage and understand the coding session layout (kitty or Rex terminal). Use when the user asks about the coding session, its panes, or how to interact with nvim or the terminal from within the session.
 disable-model-invocation: false
 ---
 
 # Coding Session Layout
 
-The `code-session` fish function transforms the current kitty tab into a
-three-pane coding layout:
+The `code-session` fish function transforms the current kitty tab, or Rex
+window, into a three-pane coding layout:
 
 ```
 +---------------------+---------------------+
@@ -33,12 +33,15 @@ code-session ~/project amp        # specific dir, amp agent
 ## Environment Variables
 
 When running inside a coding session, these variables are exported in the
-agent's environment:
+agent's environment. Which set you have tells you the terminal: `$REX_BLOCK`
+is set in Rex, `$KITTY_WINDOW_ID` in kitty.
 
 | Variable | Value | Purpose |
 |---|---|---|
-| `CODING_SESSION_NVIM_SOCK` | `/tmp/nvim-<os_window_id>-<tab_id>.sock` | nvim RPC socket path |
-| `CODING_SESSION_TERMINAL_KITTY_WINDOW_ID` | kitty window ID (integer) | Target for `kitty @ send-text` |
+| `CODING_SESSION_NVIM_SOCK` | kitty: `/tmp/nvim-<os_window_id>-<tab_id>.sock`; Rex: `/tmp/nvim-rex-<agent block uuid>.sock` | nvim RPC socket path |
+| `CODING_SESSION_TERMINAL_KITTY_WINDOW_ID` | kitty window ID (integer) | kitty only: target for `kitty @ send-text` |
+| `CODING_SESSION_TERMINAL_REX_BLOCK` | Rex block ID (`block:…`) | Rex only: target for `rex block send -b` |
+| `CODING_SESSION_AGENT_REX_BLOCK`, `CODING_SESSION_NVIM_REX_BLOCK` | Rex block IDs | Rex only: the agent and nvim panes |
 
 Check if you're in a coding session:
 
@@ -52,8 +55,9 @@ If empty, there is no coding session active.
 
 - **To send commands to nvim**: Use the `neovim-rpc` skill patterns with
   `$CODING_SESSION_NVIM_SOCK` as the server address.
-- **To run commands in the terminal pane**: Use the `kitty-terminal` skill
-  patterns with `$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID`.
+- **To run commands in the terminal pane**: in kitty, use the `kitty-terminal`
+  skill with `$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID`; in Rex, the
+  `rex-terminal` skill with `$CODING_SESSION_TERMINAL_REX_BLOCK`.
 
 ## File Requests
 
@@ -86,8 +90,25 @@ input) or "✓" (idle). Anything that finds a session by its title must match th
 to `~/.cache/code-session/state/<agent kitty window id>.json`, which the Alfred
 `cs` filter and `csx` read.
 
+In Rex the hook writes `~/.cache/code-session/rex-state/<agent block uuid>.json`
+instead, and reports the state to Rex with the Program Status Protocol
+(OSC 7501): working, blocked (permission or question), done at the end of a
+turn. Rex shows it on the tab and in its session picker, so the title glyph is
+off there by default (`CODE_SESSION_TAB_GLYPH=1` turns it on).
+
 ## Multiple Sessions
 
-Multiple coding sessions can run simultaneously in different kitty tabs. Each
-has unique IDs derived from the kitty OS window and tab IDs, so nvim sockets
-and terminal window IDs never collide.
+Multiple coding sessions can run simultaneously in different kitty tabs or
+Rex windows. In kitty each has unique IDs derived from the OS window and tab
+IDs; in Rex, from the agent pane's block ID. nvim sockets and terminal targets
+never collide.
+
+## Rex: Sessions That Outlive the App
+
+A Rex server keeps sessions running with no app attached, and restores them
+(same block IDs) after it restarts. Claude Code resumes in place, and nvim
+comes back with the same `--listen` socket (a resume rule in
+`~/.config/rex/init.lua`). A resumed program gets a fresh environment, so
+`code-session` also writes the session's variables to
+`~/.cache/code-session/rex/<agent block uuid>.fish`, and
+`~/.config/fish/conf.d/code-session-rex.fish` re-exports them in each pane.

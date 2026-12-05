@@ -1,0 +1,21 @@
+#!/bin/bash
+# Run ~/.config/rex/scripts/status-notify.lua against the Mac's Rex server, so
+# Program Status reports (blocked/error) become macOS notifications. Started
+# and kept alive by the io.nettleton.rex-status-notify LaunchAgent.
+#
+# Exits 0 (and launchd leaves it stopped) when Rex isn't installed. While
+# Rex.app isn't running, `rex do` can't reach a server and exits non-zero;
+# launchd retries every ThrottleInterval seconds until it can.
+set -uo pipefail
+
+rex="${REX_BIN_DIR:+$REX_BIN_DIR/rex}"
+[ -x "${rex:-}" ] || rex="$HOME/.local/bin/rex"
+if [ ! -x "$rex" ]; then
+  echo "rex-status-notify: no rex CLI (~/.local/bin/rex) — is Rex installed?" >&2
+  exit 0
+fi
+
+# Never start a server from here: that's Rex.app's job, and a second server
+# would hold none of your sessions.
+export REX_AUTOSTART=0
+exec "$rex" "do" "$HOME/.config/rex/scripts/status-notify.lua" --all "$@"

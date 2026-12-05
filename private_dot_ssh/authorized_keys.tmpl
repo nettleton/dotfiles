@@ -15,3 +15,9 @@
 {{- if .is_wife_machine -}}
 {{ onepasswordRead .op.urls.nessie_starship }}
 {{- end -}}
+{{- /* Rex for iOS logs in with its own key (Settings > Remote Hosts > SSH
+       Key in the app). Store its public key in 1Password as "Rex iOS SSH
+       key", then turn it on per machine type in .chezmoidata/rex.yaml. */ -}}
+{{- if (or (and .is_personal_machine .rex.ios_ssh_key.personal) (and .is_work_machine .rex.ios_ssh_key.work)) }}
+{{ onepasswordRead "op://personal/Rex iOS SSH key/public key" }}
+{{- end -}}

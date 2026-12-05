@@ -1,4 +1,4 @@
-function code-session-close -d "Tear down the current coding session: nvim, agent, and all three kitty panes"
+function code-session-close -d "Tear down the current coding session: nvim, agent, and all three panes (kitty or Rex)"
     # Optional: `csx --rm` (or `cs rm .`) also removes the managed worktree.
     set -l do_rm 0
     if contains -- --rm $argv
@@ -11,10 +11,16 @@ function code-session-close -d "Tear down the current coding session: nvim, agen
         source $__fish_config_dir/functions/code-session.fish 2>/dev/null
     end
 
-    # 1. Only act inside a kitty window; if we can't talk to kitty there is nothing to do.
-    if test -z "$KITTY_WINDOW_ID"
-        test $do_rm -eq 1; and __cs_remove_worktree
-        return 0
+    # 1. Only act inside a kitty window or Rex terminal; otherwise there is
+    #    nothing to tear down. Rex has its own path (__csx_rex, below).
+    switch (__cs_term)
+        case rex
+            __csx_rex $do_rm
+            return
+        case kitty
+        case '*'
+            test $do_rm -eq 1; and __cs_remove_worktree
+            return 0
     end
 
     # Gather the current tab's structure in one kitty call. The helper locates the
@@ -131,7 +137,7 @@ for w in tab.get("windows", []):
     #    (Claude Code no longer prints "esc to interrupt"; a finished turn's
     #    "✻ Worked for 5s" has no ellipsis, so it doesn't match.)
     # Same test as the Alfred `cs` filter's BUSY_RE.
-    set -l busy_re '(?i)esc to interrupt|^\s*[^\w\s]\s+\w[\w\' -]*…\s*\(\d|ctrl\+b to run in background'
+    set -l busy_re (__csx_busy_re)
     for w in $job_windows
         set -l p (string split '|' -- $w)
         # The hook's file only counts if this kitty instance wrote it (window ids
@@ -147,22 +153,67 @@ for w in tab.get("windows", []):
         end
         set -l screen (kitty @ get-text --match id:$p[1] --extent screen 2>/dev/null)
         if test $hook_busy -eq 1; or string match -qr -- $busy_re $screen
-            set -l who (test "$p[2]" != "-"; and echo $p[2]; or echo "the agent")
-            read -l -P "$who appears to be working. Close anyway? [y/N]: " ans
-            if not string match -qr '^[yY]' -- "$ans"
-                echo "Cancelled. Session left open."
-                return 1
-            end
+            __csx_confirm_busy (test "$p[2]" != "-"; and echo $p[2]; or echo "the agent"); or return 1
             break
         end
     end
 
     echo "Tearing down coding session: $title"
 
-    # 2. Safely quit nvim: for every modified, named buffer prompt save / discard /
-    #    cancel; save the chosen ones, then let nvim quit itself (qall!) and wait for
-    #    it to exit before its pane is removed.
-    for sock in $nvim_socks
+    # 2. Safely quit nvim (prompts save / discard / cancel per modified buffer).
+    __csx_quit_nvim $nvim_socks; or return 1
+
+    # 4. Gracefully stop the agent (and any other pane job).
+    set -l job_pids
+    for w in $job_windows
+        set -l p (string split '|' -- $w)
+        set -a job_pids (string split ',' -- $p[3])
+    end
+    __csx_stop_pids $job_pids
+
+    # --rm: now that nvim has quit and the agent has stopped, the worktree is free
+    # to remove. __cs_remove_worktree steps the shell out to the main worktree and
+    # confirms before discarding a dirty tree; if the user declines, keep the
+    # worktree but still close the session panes below.
+    if test $do_rm -eq 1
+        __cs_remove_worktree; or echo "code-session: worktree kept; closing session panes"
+    end
+
+    # Close every pane. Do the window we're sitting in last, since that ends this shell.
+    for id in $all_window_ids
+        test "$id" = "$current_id"; and continue
+        kitty @ close-window --match id:$id >/dev/null 2>&1
+    end
+    if test -n "$current_id"
+        kitty @ close-window --match id:$current_id >/dev/null 2>&1
+    end
+end
+
+# ---- helpers shared by the kitty and Rex paths ----------------------------
+# (Defined in this file, so they exist once code-session-close is autoloaded.)
+
+function __csx_busy_re --description "Regex for an agent screen with a turn in flight"
+    # Claude Code's spinner line ("✳ Ionizing… (16s · ↓ 228 tokens)",
+    # "⎿ Running… (14s"), its "ctrl+b to run in background" hint, or codex's
+    # "esc to interrupt". (Claude Code no longer prints "esc to interrupt"; a
+    # finished turn's "✻ Worked for 5s" has no ellipsis, so it doesn't match.)
+    # Same test as the Alfred `cs` filter's BUSY_RE.
+    echo '(?i)esc to interrupt|^\s*[^\w\s]\s+\w[\w\' -]*…\s*\(\d|ctrl\+b to run in background'
+end
+
+function __csx_confirm_busy --argument-names who --description "Ask before closing a working agent; fails if declined"
+    read -l -P "$who appears to be working. Close anyway? [y/N]: " ans
+    if not string match -qr '^[yY]' -- "$ans"
+        echo "Cancelled. Session left open."
+        return 1
+    end
+end
+
+function __csx_quit_nvim --description "Quit each nvim (by socket), prompting per modified buffer; fails if cancelled"
+    # For every modified, named buffer prompt save / discard / cancel; save the
+    # chosen ones, then let nvim quit itself (qall!) and wait for it to exit
+    # before its pane is removed.
+    for sock in $argv
         # Skip sockets that don't answer (nvim already gone).
         if not nvim --server "$sock" --remote-expr '1' >/dev/null 2>&1
             continue
@@ -212,42 +263,101 @@ for e in d:
             sleep 0.2
         end
     end
+end
 
-    # 4. Gracefully stop the agent (and any other pane job) with SIGTERM — claude and
-    #    codex both run a clean shutdown on it — then wait for them to exit, so the
-    #    window close only ever lands on an idle shell rather than killing live work.
-    for w in $job_windows
-        set -l p (string split '|' -- $w)
-        for pid in (string split ',' -- $p[3])
-            test -n "$pid"; and test "$pid" != "-"; and kill -TERM $pid 2>/dev/null
-        end
-    end
+function __csx_stop_pids --description "SIGTERM pids and wait (up to ~3s) for them to exit"
+    # claude and codex both run a clean shutdown on SIGTERM. Waiting means the
+    # pane close only ever lands on an idle shell rather than killing live work.
+    set -l pids (string match -rv -- '^(-|)$' $argv)
+    test (count $pids) -eq 0; and return 0
+    kill -TERM $pids 2>/dev/null
     for i in (seq 1 15)
         set -l alive 0
-        for w in $job_windows
-            set -l p (string split '|' -- $w)
-            for pid in (string split ',' -- $p[3])
-                test -n "$pid"; and test "$pid" != "-"; and kill -0 $pid 2>/dev/null; and set alive 1
-            end
+        for pid in $pids
+            kill -0 $pid 2>/dev/null; and set alive 1
         end
         test $alive -eq 0; and break
         sleep 0.2
     end
+end
 
-    # --rm: now that nvim has quit and the agent has stopped, the worktree is free
-    # to remove. __cs_remove_worktree steps the shell out to the main worktree and
-    # confirms before discarding a dirty tree; if the user declines, keep the
-    # worktree but still close the session panes below.
-    if test $do_rm -eq 1
+function __csx_tty_jobs --argument-names tty --description "Foreground non-shell pids on a tty"
+    # The foreground process group of a terminal is what kitty reports as its
+    # foreground_processes: `+` in ps's STAT column. Shells are left alone.
+    test -n "$tty"; or return
+    ps -t (string replace -r '^/dev/' '' -- "$tty") -o pid=,stat=,comm= 2>/dev/null | while read -l pid stat comm
+        string match -q '*+*' -- "$stat"; or continue
+        switch (string replace -r '.*/' '' -- "$comm")
+            case fish zsh bash sh dash -fish -zsh -bash -sh
+                continue
+        end
+        echo $pid
+    end
+end
+
+function __csx_rex --argument-names do_rm --description "csx for a coding session in Rex"
+    # Load the session's wiring: CODING_SESSION_*_REX_BLOCK and the nvim socket.
+    # The nvim/terminal panes carry the agent's block ID in their environment;
+    # the agent pane's own REX_BLOCK is the key.
+    set -l reg "$HOME/.cache/code-session/rex"
+    set -l agent "$CODING_SESSION_AGENT_REX_BLOCK"
+    test -n "$agent"; or set agent "$REX_BLOCK"
+    set -l uuid (string replace -r '^block:' '' -- "$agent")
+    set -l file "$reg/$uuid.fish"
+    if not test -f "$file"
+        # Not a coding session (but still honor --rm, e.g. a plain pane that
+        # happens to be cd'd into a managed worktree).
+        test "$do_rm" -eq 1; and __cs_remove_worktree
+        return 0
+    end
+    source "$file"
+    set -l agent_block "$CODING_SESSION_AGENT_REX_BLOCK"
+    set -l panes $agent_block $CODING_SESSION_NVIM_REX_BLOCK $CODING_SESSION_TERMINAL_REX_BLOCK
+    set -l in_agent 0
+    test "$REX_BLOCK" = "$agent_block"; and set in_agent 1
+
+    # The agent's foreground job, found through its tty (recorded at build
+    # time, refreshed by conf.d after a restart). Run from the agent pane
+    # itself there is no job: you're at its shell.
+    set -l agent_pids
+    if test $in_agent -eq 0; and test -f "$reg/$uuid.tty"
+        set agent_pids (__csx_tty_jobs (string trim <"$reg/$uuid.tty"))
+    end
+
+    # 3 (gated first, before anything is torn down): warn only if it's working,
+    # per the code-session-state hook or the agent's screen.
+    if test (count $agent_pids) -gt 0
+        set -l hook_busy 0
+        set -l state_file ~/.cache/code-session/rex-state/$uuid.json
+        if test -f $state_file
+            string match -qr '"state":\s*"working"' -- (string collect <$state_file); and set hook_busy 1
+        end
+        set -l screen (rex capture -b "$agent_block" --trim 2>/dev/null | tail -n 60)
+        if test $hook_busy -eq 1; or string match -qr -- (__csx_busy_re) $screen
+            __csx_confirm_busy (ps -o comm= -p $agent_pids[1] 2>/dev/null | string replace -r '.*/' ''); or return 1
+        end
+    end
+
+    echo "Tearing down coding session: $CODING_SESSION_TITLE"
+
+    # 2. Safely quit nvim.
+    __csx_quit_nvim "$CODING_SESSION_NVIM_SOCK"; or return 1
+
+    # 4. Gracefully stop the agent.
+    __csx_stop_pids $agent_pids
+
+    if test "$do_rm" -eq 1
         __cs_remove_worktree; or echo "code-session: worktree kept; closing session panes"
     end
 
-    # Close every pane. Do the window we're sitting in last, since that ends this shell.
-    for id in $all_window_ids
-        test "$id" = "$current_id"; and continue
-        kitty @ close-window --match id:$id >/dev/null 2>&1
+    rm -f "$file" "$reg/$uuid.tty"
+
+    # Close every pane. Do the one we're sitting in last, since that ends this shell.
+    for b in $panes
+        test -n "$b"; and test "$b" != "$REX_BLOCK"; or continue
+        rex block close "$b" >/dev/null 2>&1
     end
-    if test -n "$current_id"
-        kitty @ close-window --match id:$current_id >/dev/null 2>&1
+    if contains -- "$REX_BLOCK" $panes
+        rex block close "$REX_BLOCK" >/dev/null 2>&1
     end
 end

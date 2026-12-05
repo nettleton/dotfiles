@@ -95,6 +95,7 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
 - `02-08` — Tailscale defaults
 - `02-09` — calBuddy (account login, sync service; retries via exit 1 if calBuddy isn't installed yet)
 - `02-10` — Vale sync
+- `02-12` — Rex (`run_onchange_after_`; personal/work Macs; skipped until Rex.app is installed by hand, re-runs when it appears): links `~/.local/bin/rex` to the CLI inside Rex.app, then `rex skill setup --agent claude` (Rex skill + the SessionStart hook Rex uses to resume Claude Code). See **Rex** below
 
 **`03-*` Install packages via other managers** (`run_onchange_after_`)
 - `03-02` — Go binaries from `.packages.go`
@@ -121,6 +122,19 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
 - `run_onchange_after_99-01_load-brew-update-agent` — bootstraps/reloads the
   `io.nettleton.brew-update` LaunchAgent (daily gated brew updater, 10:00,
   `daily_update.sh --upgrade-capped`) whenever its chezmoi-managed plist changes
+- `run_onchange_after_99-02_load-rex-status-notify-agent` — bootstraps/reloads
+  `io.nettleton.rex-status-notify` (personal/work Macs) when its plist or Lua
+  script changes. See **Rex** below
+
+### Rex (`dot_config/rex/`, beside kitty)
+[Rex](https://www.superlogical.com/rex/docs/what-is-rex) is a terminal plus multiplexer whose server outlives the app, so sessions can be picked up from another Mac (ssh:// or Tailscale) or from Rex for iOS. It runs beside kitty for now; nothing kitty-specific was removed.
+- **Install is manual**: Rex for Mac is a self-updating DMG, not a Homebrew cask, so it isn't in `packages.yaml`. 02-12 wires it up once `/Applications/Rex.app` exists.
+- **`dot_config/rex/init.lua.tmpl`**: resume rules (nvim with its `--listen` socket; on work machines `devai launch claude`, which Rex can't resume through its built-in `claude` rule because Claude Code runs under devai) and `rex.host` entries for the work Macs. Rex runs the system ssh, so `~/.ssh/config` applies; on the personal machine the work Studio gets a `ProxyJump` through the work laptop (what `wm` does by hand). Tailscale serving is a Rex.app setting, not config.
+- **`code-session`/`csx` support both terminals**: `__cs_term` picks the backend from `REX_BLOCK` (wins) or `KITTY_WINDOW_ID`. Under Rex the panes are built with `rex split`, wired by block ID, and the session's variables are also saved to `~/.cache/code-session/rex/<agent uuid>.fish` so `conf.d/code-session-rex.fish` can restore them after a Rex server restart. `csx` finds the agent through its tty (`ps -t`), since `rex block call process` output isn't documented.
+- **Program Status (OSC 7501)**: `code-session-state.py` reports Claude Code's state to Rex (working / blocked / done); `daily_update.sh` reports its steps when run in a Rex terminal. `io.nettleton.rex-status-notify` runs `dot_config/rex/scripts/status-notify.lua` (`rex do … --all`) to turn blocked/error into macOS notifications; Rex has no push to iOS yet.
+- **`modify_private_settings.json`** keeps hook groups that run a `rex` binary (Rex's own SessionStart hook), including on personal machines where the file is otherwise replaced.
+- **iOS**: Rex for iOS has its own SSH key. Save its public key in 1Password as "Rex iOS SSH key", then turn on `.rex.ios_ssh_key.{personal,work}` in `.chezmoidata/rex.yaml` to add it to `authorized_keys`.
+- Rex can't resume, notify or run its CLI without a server; every script here sets `REX_AUTOSTART=0` so it never starts a second server beside Rex.app's.
 
 ### Conditional Targeting
 Templates use semantic boolean flags (`.is_work_machine`, `.is_personal_machine`, etc.) to conditionally include config per machine. The `.chezmoiignore` file also conditionally excludes files based on these flags.
@@ -132,4 +146,4 @@ All secrets are fetched from 1Password via `op read` or chezmoi's `onepasswordRe
 SSH config and keys are templated per-machine. The 1Password SSH agent is used for all hosts (`IdentityAgent` points to the 1Password agent socket). Config uses `{{ define "1password" }}` template to deduplicate agent settings.
 
 ### Managed Configs (`dot_config/`)
-Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.
+Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, Rex, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.

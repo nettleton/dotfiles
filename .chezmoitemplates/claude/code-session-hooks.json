@@ -4,7 +4,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -15,7 +15,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -27,7 +27,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -39,7 +39,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -50,7 +50,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -61,7 +61,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]
@@ -72,7 +72,7 @@
       "hooks": [
         {
           "type": "command",
-          "command": "[ -z \"$KITTY_WINDOW_ID\" ] || ~/.claude/hooks/code-session-state.py",
+          "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
           "timeout": 5
         }
       ]

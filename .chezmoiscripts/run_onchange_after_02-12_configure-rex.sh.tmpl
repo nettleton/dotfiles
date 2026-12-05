@@ -1,0 +1,46 @@
+{{- if (and (eq .chezmoi.os "darwin") (or .is_personal_machine .is_work_machine)) -}}
+#!/bin/bash
+# Rex terminal (https://www.superlogical.com/rex/), beside kitty.
+#
+# Rex for Mac isn't in Homebrew: it is a DMG that updates itself (Sparkle),
+# so it's installed by hand from
+# https://www.superlogical.com/rex/docs/installation. This script only wires
+# it up once it's there:
+#
+#   1. ~/.local/bin/rex -> the rex CLI inside Rex.app. Rex puts its CLI on
+#      PATH in its own terminals only; the link is for everything else: kitty,
+#      launchd agents, Alfred, and ssh:// connections from other machines'
+#      Rex apps (Rex looks for the CLI on PATH or in ~/.local/bin).
+#   2. `rex skill setup --agent claude`: the Rex skill plus the SessionStart
+#      hook that lets Rex resume Claude Code after a restart. The hook goes in
+#      ~/.claude/settings.json; modify_private_settings.json keeps it there.
+#
+# run_onchange_after_: re-runs when this script changes, and when Rex.app
+# appears or goes ({{ if stat "/Applications/Rex.app" }}installed{{ else }}not installed{{ end }} at render time).
+set -uo pipefail
+
+app="/Applications/Rex.app"
+if [ ! -d "$app" ]; then
+  echo "rex: $app not installed — skipping (install it, then run chezmoi apply)"
+  exit 0
+fi
+
+# The CLI's place in the bundle isn't documented, so find it: an executable
+# file named rex under Contents, preferring a bin/ directory, then MacOS/.
+rex_bin="$(find "$app/Contents" -type f -name rex -perm -u+x 2>/dev/null \
+  | awk '{ p = ($0 ~ /\/bin\/rex$/) ? 0 : ($0 ~ /\/MacOS\/rex$/) ? 1 : 2; print p "\t" $0 }' \
+  | sort | head -n 1 | cut -f 2-)"
+if [ -z "$rex_bin" ]; then
+  echo "rex: no rex CLI found inside $app — skipping" >&2
+  exit 0
+fi
+
+mkdir -p "$HOME/.local/bin"
+ln -sfn "$rex_bin" "$HOME/.local/bin/rex"
+echo "rex: linked ~/.local/bin/rex -> $rex_bin"
+
+# Never let this start a server of its own: Rex.app runs the Mac's server.
+export REX_AUTOSTART=0
+"$HOME/.local/bin/rex" skill setup --agent claude \
+  || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
+{{- end -}}
