@@ -120,6 +120,7 @@ packages:
       - microsoft-teams
       - netnewswire
       - podman-desktop
+      - rex-app
       - sf-symbols
       - shortcat
       - soundsource

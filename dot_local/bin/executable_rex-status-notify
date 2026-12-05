@@ -8,10 +8,10 @@
 # launchd retries every ThrottleInterval seconds until it can.
 set -uo pipefail
 
-rex="${REX_BIN_DIR:+$REX_BIN_DIR/rex}"
-[ -x "${rex:-}" ] || rex="$HOME/.local/bin/rex"
+# The rex-app cask links the CLI into Homebrew's bin.
+rex=/opt/homebrew/bin/rex
 if [ ! -x "$rex" ]; then
-  echo "rex-status-notify: no rex CLI (~/.local/bin/rex) — is Rex installed?" >&2
+  echo "rex-status-notify: no rex CLI at $rex — is the rex-app cask installed?" >&2
   exit 0
 fi
 
