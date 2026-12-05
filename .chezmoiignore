@@ -31,8 +31,6 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 {{- if or .is_wife_machine .is_child_machine }}
 # Rex is set up on the primary user's personal and work machines only.
 .config/rex
-.local/bin/rex-status-notify
-Library/LaunchAgents/io.nettleton.rex-status-notify.plist
 {{- end }}
 {{- if or .is_wife_machine .is_child_machine }}
 # MailMate is only used on the primary user's personal/work machines; its

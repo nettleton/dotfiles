@@ -13,6 +13,15 @@
 #   2. `rex skill setup --agent claude`: the Rex skill plus the SessionStart
 #      hook that lets Rex resume Claude Code after a restart. The hook goes in
 #      ~/.claude/settings.json; modify_private_settings.json keeps it there.
+#   3. App settings that init.lua can't hold yet (its rex.set only covers
+#      resume rules today): kitty's theme, font and size, and which Program
+#      Status states notify. These are Rex.app's own `client.setting.*` /
+#      `client.theme.import` actions, so they need the app running: it is
+#      opened in the background if it isn't. They are re-applied only when
+#      this script or the theme changes, so a change made in Rex's Settings
+#      sticks until then.
+#
+# theme fingerprint: {{ include "dot_config/kitty/private_current-theme.conf" | sha256sum }}
 #
 # run_onchange_after_: re-runs when this script changes, and when the CLI
 # appears or goes ({{ if stat "/opt/homebrew/bin/rex" }}installed{{ else }}not installed{{ end }} at render time; on
@@ -34,4 +43,40 @@ ln -sfn "$rex_bin" "$HOME/.local/bin/rex"
 export REX_AUTOSTART=0
 "$rex_bin" skill setup --agent claude \
   || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
+
+# --- 3. App settings -------------------------------------------------------
+if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+  open -g -a Rex 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    "$rex_bin" client ls -q 2>/dev/null | grep -q . && break
+    sleep 1
+  done
+fi
+if ! "$rex_bin" client ls -q 2>/dev/null | grep -q .; then
+  echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (open Rex, then: chezmoi execute-template < ~/.local/share/chezmoi/.chezmoiscripts/run_onchange_after_02-12_configure-rex.sh.tmpl | bash)" >&2
+  exit 0
+fi
+
+failed=0
+setting() { # <action> <json args>
+  "$rex_bin" "do" "$1" --args "$2" >/dev/null 2>&1 || { echo "rex: $1 failed" >&2; failed=1; }
+}
+
+# Theme: kitty's palette, converted by chezmoi (dot_config/rex/themes/).
+setting client.theme.import "{\"path\": \"$HOME/.config/rex/themes/kitty-current.ghostty\"}"
+setting client.setting.interface.appearance.scheme '{"value": "dark"}'
+
+# Font: kitty's font_family and font_size.
+setting client.setting.terminal.typography.font '{"value": "JetBrainsMono Nerd Font Mono"}'
+setting client.setting.terminal.typography.size '{"value": 12}'
+
+# Program Status notifications. Rex sends them itself for programs in the
+# background; no separate notifier is needed. Claude Code reports `done` at
+# the end of every turn, so that one only badges the tab.
+setting client.setting.notifications.activity.system_notifications '{"value": true}'
+setting client.setting.notifications.activity.status_blocked '{"notifications": true, "sound": true, "sound_name": "attention", "tabs": true, "dock_badge": true}'
+setting client.setting.notifications.activity.status_error '{"notifications": true, "sound": true, "sound_name": "error", "tabs": true, "dock_badge": true}'
+setting client.setting.notifications.activity.status_done '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
+
+[ "$failed" -eq 0 ] && echo "rex: theme, font and notification settings applied"
 {{- end -}}

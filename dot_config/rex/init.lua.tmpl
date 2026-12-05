@@ -6,6 +6,32 @@
 -- ~/.config/fish/functions/code-session.fish.
 
 ---------------------------------------------------------------------------
+-- Keys: kitty's custom maps (dot_config/kitty/kitty.conf.tmpl), so muscle
+-- memory carries over. Rex's own defaults stay for everything else, e.g.
+-- alt+cmd+arrows focus the pane in that direction (kitty: next/previous
+-- window) and cmd+[ / cmd+] cycle panes.
+-- https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts
+---------------------------------------------------------------------------
+
+-- Tabs: cmd+left/right, as in kitty.
+rex.bind("cmd+left", "client.tab.previous")
+rex.bind("cmd+right", "client.tab.next")
+
+-- Scrolling: pages, top/bottom, and prompt to prompt (shell integration).
+-- shift+cmd+up/down replace Rex's "split pane up/down" (still on
+-- shift+cmd+d and the command palette).
+rex.bind("ctrl+cmd+up", "client.scroll.page_up")
+rex.bind("ctrl+cmd+down", "client.scroll.page_down")
+rex.bind("ctrl+shift+cmd+up", "client.scroll.top")
+rex.bind("ctrl+shift+cmd+down", "client.scroll.bottom")
+rex.bind("shift+cmd+up", "client.prompt.previous")
+rex.bind("shift+cmd+down", "client.prompt.next")
+
+-- Panes (kitty "windows"): new split, close.
+rex.bind("alt+cmd+enter", "pane.split.auto")
+rex.bind("ctrl+alt+cmd+c", "pane.close")
+
+---------------------------------------------------------------------------
 -- Resume rules: what comes back after the Rex server restarts.
 -- https://www.superlogical.com/rex/docs/customize/resume-rules
 ---------------------------------------------------------------------------
