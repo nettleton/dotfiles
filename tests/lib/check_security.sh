@@ -99,9 +99,11 @@ gh_repo_of() { # <kind> <name> -> owner/repo (or empty)
   is_tapped "$name" && return 0
   path=$(brew_api_fetch "$kind" "$name") || true
   [[ -s "$path" ]] || return 0
+  # `|| true` rescues pipefail when no URL is on GitHub (grep exits 1), which
+  # would otherwise kill the caller's `repo=$(...)` under set -e.
   jq -r '[.homepage, .urls.head.url, .urls.stable.url] | map(select(. != null)) | .[]' "$path" 2>/dev/null \
     | grep -oiE 'github\.com[/:][^/]+/[^/ ".]+' | head -1 \
-    | sed -E 's#github\.com[/:]##I; s#\.git$##'
+    | sed -E 's#github\.com[/:]##I; s#\.git$##' || true
 }
 
 audit_abandonment() {
