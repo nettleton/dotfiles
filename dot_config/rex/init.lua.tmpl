@@ -8,14 +8,28 @@
 ---------------------------------------------------------------------------
 -- Keys: kitty's custom maps (dot_config/kitty/kitty.conf.tmpl), so muscle
 -- memory carries over. Rex's own defaults stay for everything else, e.g.
--- alt+cmd+arrows focus the pane in that direction (kitty: next/previous
--- window) and cmd+[ / cmd+] cycle panes.
+-- alt+cmd+up/down focus the pane in that direction and cmd+[ / cmd+] cycle
+-- panes.
 -- https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts
 ---------------------------------------------------------------------------
 
 -- Tabs: cmd+left/right, as in kitty.
 rex.bind("cmd+left", "client.tab.previous")
 rex.bind("cmd+right", "client.tab.next")
+
+-- Panes: alt+cmd+left/right step through every pane in the tab and wrap
+-- around, as kitty's next_window/previous_window (in a coding session:
+-- agent -> nvim -> terminal -> agent). Rex's default is the pane in that
+-- direction. The API call, not the pane.focus_next action, because only
+-- the API documents `wrap`, and it defaults to false.
+rex.bind("alt+cmd+right", function()
+  rex.session.focus_next_pane{ wrap = true }
+  return true
+end)
+rex.bind("alt+cmd+left", function()
+  rex.session.focus_previous_pane{ wrap = true }
+  return true
+end)
 
 -- Scrolling: pages, top/bottom, and prompt to prompt (shell integration).
 -- shift+cmd+up/down replace Rex's "split pane up/down" (still on
@@ -52,7 +66,7 @@ rex.bind("shift+cmd+r", "session.refresh")
 ---------------------------------------------------------------------------
 
 -- Claude Code resumes through the built-in `claude` rule plus the hook that
--- `rex skill setup` installs (run_onchange_after_02-12_configure-rex does
+-- `rex skill setup` installs (run_after_02-12_configure-rex does
 -- that). Nothing to add here for a plain `claude`.
 
 -- nvim in a code-session pane runs as `nvim --listen <socket>`. Bring it back
@@ -85,7 +99,7 @@ rex.set("resume.trust.devai-claude", {
 -- Remote hosts (the Mac app's sidebar and `rex -S <label>`).
 -- Rex runs the system ssh, so ~/.ssh/config (1Password agent, ProxyJump)
 -- applies. The far end needs `rex` on PATH or in ~/.local/bin: on a Mac,
--- run_onchange_after_02-12_configure-rex links ~/.local/bin/rex into the app.
+-- run_after_02-12_configure-rex links ~/.local/bin/rex into the app.
 ---------------------------------------------------------------------------
 {{- if .is_personal_machine }}
 
