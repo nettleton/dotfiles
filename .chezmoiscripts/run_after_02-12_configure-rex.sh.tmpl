@@ -17,17 +17,26 @@
 #      resume rules today): kitty's theme, font and size, and notifications
 #      and sounds off (Program Status shows on tabs only). These are Rex.app's own `client.setting.*` /
 #      `client.theme.import` actions, so they need the app running: it is
-#      opened in the background if it isn't. They are re-applied only when
-#      this script or the theme changes, so a change made in Rex's Settings
-#      sticks until then.
+#      opened in the background if it isn't. Rex.app also refuses them until
+#      Remote Control is on (Rex > Settings > General, off by default; the
+#      user's choice, so this script never turns it on).
 #
 # theme fingerprint: {{ include "dot_config/kitty/private_current-theme.conf" | sha256sum }}
 #
-# run_onchange_after_: re-runs when this script changes, and when the CLI
-# appears or goes ({{ if stat "/opt/homebrew/bin/rex" }}installed{{ else }}not installed{{ end }} at render time; on
-# the apply that installs the cask it is already there when this runs, so the
-# next apply re-runs it once, harmlessly).
+# run_after_ (every apply), like 04-03/04-04, so a step that can't finish
+# yet is retried: on a new Mac the CLI may be held by the age gate, Rex.app
+# may not connect, or Remote Control may still be off. Once everything is
+# applied, the rendered script's hash goes in $STATE; while it still matches,
+# the script does nothing and prints nothing. Editing this script or kitty's
+# theme changes the hash, so the settings are applied again (a change made in
+# Rex's Settings sticks until then).
 set -uo pipefail
+
+STATE="$HOME/.local/state/rex/dotfiles-configured" # hash of the run that finished
+fingerprint="$(shasum -a 256 "$0" 2>/dev/null | cut -d' ' -f1)"
+if [ -n "$fingerprint" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fingerprint" ]; then
+  exit 0
+fi
 
 prefix="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || echo /opt/homebrew)"
 rex_bin="$prefix/bin/rex"
@@ -70,13 +79,24 @@ if [ -z "$client" ]; then
   done
 fi
 if [ -z "$client" ]; then
-  echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (open Rex, then: chezmoi execute-template < ~/.local/share/chezmoi/.chezmoiscripts/run_onchange_after_02-12_configure-rex.sh.tmpl | bash)" >&2
+  echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (the next chezmoi apply tries again)" >&2
   exit 0
+fi
+
+# Rex.app refuses every action until Remote Control is on. Leave $STATE
+# alone so the next apply tries again.
+if ! out="$("$rex_bin" "do" -C "$client" client.setting.interface.appearance.scheme --args '{"value": "dark"}' 2>&1)"; then
+  if grep -q "not accepting actions" <<<"$out"; then
+    echo "rex: Remote Control is off in Rex.app, so theme/font/notification settings weren't applied. Turn it on in Rex > Settings > General; the next chezmoi apply applies them." >&2
+    exit 0
+  fi
 fi
 
 failed=0
 setting() { # <action> <json args>
-  "$rex_bin" "do" -C "$client" "$1" --args "$2" >/dev/null 2>&1 || { echo "rex: $1 failed" >&2; failed=1; }
+  local out
+  out="$("$rex_bin" "do" -C "$client" "$1" --args "$2" 2>&1 >/dev/null)" \
+    || { echo "rex: $1 failed: $out" >&2; failed=1; }
 }
 
 # Theme: kitty's palette, converted by chezmoi (dot_config/rex/themes/).
@@ -100,5 +120,10 @@ for status in working blocked error done; do
   setting "client.setting.notifications.activity.status_$status" '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
 done
 
-[ "$failed" -eq 0 ] && echo "rex: theme, font and notification settings applied"
+# A failed setting leaves $STATE alone, so the next apply tries again.
+if [ "$failed" -eq 0 ]; then
+  mkdir -p "$(dirname "$STATE")"
+  [ -n "$fingerprint" ] && printf '%s\n' "$fingerprint" > "$STATE"
+  echo "rex: theme, font and notification settings applied"
+fi
 {{- end -}}
