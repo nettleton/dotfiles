@@ -3,10 +3,6 @@ name: rex-terminal
 description: Send commands to the terminal pane in a coding session running in the Rex terminal, via the rex CLI. Use when you need to run shell commands in the terminal pane, check command output, or interact with the terminal alongside the coding agent, and $CODING_SESSION_TERMINAL_REX_BLOCK is set.
 user-invocable: true
 allowed-tools: Bash(rex block send *), Bash(rex block send-key *), Bash(rex capture *), Bash(rex block call *), Bash(rex block focus *)
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      command: "~/.claude/skills/coding-session/hooks/validate-session-target.sh"
 ---
 
 # Rex Terminal Pane (Coding Session)
@@ -15,9 +11,11 @@ When running inside a coding session in Rex, `$CODING_SESSION_TERMINAL_REX_BLOCK
 is the block ID of the terminal pane. (In kitty, use the `kitty-terminal` skill
 and `$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID` instead.)
 
-Always pass the block explicitly with `-b`. Without it, `rex` acts on the
-block in `$REX_BLOCK`, which is your own pane. The session-target hook blocks
-any `-b` that isn't this session's terminal.
+Always pass the block explicitly with `-b`. A hook that runs in every Claude
+Code session (`~/.claude/hooks/rex-session-guard.py`) refuses `rex capture`,
+`send`, `send-key`, `block call` and `block stream` unless every target is
+`-b "$CODING_SESSION_TERMINAL_REX_BLOCK"`: no other pane, no `-s`/`-w`/`-S`,
+and nothing outside a Rex coding session.
 
 ## Prerequisites
 

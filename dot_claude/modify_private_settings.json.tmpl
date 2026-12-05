@@ -7,7 +7,8 @@
 #                                                     (permissions, plugins,
 #                                                     model, statusLine, ...)
 #   .chezmoitemplates/claude/code-session-hooks.json  the code-session state
-#                                                     hooks (every machine)
+#                                                     hooks and the Rex guard
+#                                                     (every machine)
 #
 # Personal, wife and child machines: the file is the base settings plus the
 # code-session hooks, exactly as when this was a plain managed file; local
@@ -17,7 +18,8 @@
 # hooks, policy permissions). Only the code-session hooks are merged into
 # whatever is there; every other key and every devai hook is left alone.
 #
-# Any hook group whose command mentions code-session-state.py is ours: it is
+# Any hook group whose command mentions code-session-state.py or
+# rex-session-guard.py is ours: it is
 # removed and re-added, so the merge is idempotent. If the result equals the
 # current file, the original bytes are echoed back so chezmoi sees no change.
 #
@@ -30,7 +32,7 @@ import json
 import re
 import sys
 
-OURS = "code-session-state.py"
+OURS = ("code-session-state.py", "rex-session-guard.py")
 # A command that runs a program named rex: "rex …", "/path/to/rex …", or a
 # quoted path to it.
 REX_HOOK = re.compile(r"""(^|[\s/'"])rex(['"]?\s|['"]?$)""")
@@ -67,7 +69,8 @@ def merge_hooks(settings):
     for event in list(hooks):
         groups = hooks[event]
         if isinstance(groups, list):
-            groups = [g for g in groups if OURS not in json.dumps(g)]
+            groups = [g for g in groups
+                      if not any(o in json.dumps(g) for o in OURS)]
         if groups:
             hooks[event] = groups
         else:
