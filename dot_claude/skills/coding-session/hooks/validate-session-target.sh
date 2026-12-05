@@ -14,11 +14,11 @@ cmd=$(echo "$input" | python3 -c "import json,sys; print(json.load(sys.stdin).ge
 # Validate nvim --server commands target this session's socket
 if echo "$cmd" | grep -q 'nvim.*--server'; then
     if [ -z "$CODING_SESSION_NVIM_SOCK" ]; then
-        echo '{"decision":"block","reason":"No coding session active (CODING_SESSION_NVIM_SOCK not set)"}'
+        echo '{"decision":"block","reason":"No coding session active (CODING_SESSION_NVIM_SOCK not set)"}' >&2
         exit 2
     fi
     if ! echo "$cmd" | grep -qF "$CODING_SESSION_NVIM_SOCK"; then
-        echo '{"decision":"block","reason":"nvim --server target does not match this session socket ('"$CODING_SESSION_NVIM_SOCK"')"}'
+        echo '{"decision":"block","reason":"nvim --server target does not match this session socket ('"$CODING_SESSION_NVIM_SOCK"')"}' >&2
         exit 2
     fi
 fi
@@ -26,13 +26,16 @@ fi
 # Validate kitty @ commands that use --match id: target this session's terminal
 if echo "$cmd" | grep -q 'kitty @.*--match id:'; then
     if [ -z "$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID" ]; then
-        echo '{"decision":"block","reason":"No coding session active (CODING_SESSION_TERMINAL_KITTY_WINDOW_ID not set)"}'
+        echo '{"decision":"block","reason":"No coding session active (CODING_SESSION_TERMINAL_KITTY_WINDOW_ID not set)"}' >&2
         exit 2
     fi
     if ! echo "$cmd" | grep -qF "id:$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID"; then
-        echo '{"decision":"block","reason":"kitty window target does not match this session terminal ('"$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID"')"}'
+        echo '{"decision":"block","reason":"kitty window target does not match this session terminal ('"$CODING_SESSION_TERMINAL_KITTY_WINDOW_ID"')"}' >&2
         exit 2
     fi
 fi
+
+# Rex commands: ~/.claude/hooks/rex-session-guard.py checks them in every
+# session, not only while a skill is loaded.
 
 exit 0

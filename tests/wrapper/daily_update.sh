@@ -123,16 +123,36 @@ report_version_changes() { # $1=before-file $2=after-file
 # If gh is unauthenticated it degrades to 60/hr, plenty for a daily
 # outdated-set scan; safe-* fails closed if the limit is ever hit.
 
+# Program Status (OSC 7501): in a Rex terminal (`mise run update`), report
+# progress to the tab and session picker, and leave a done/error record to
+# find later. Only when stdout is a terminal, so the launchd log stays clean;
+# other terminals ignore the sequence. Spec:
+# https://www.superlogical.com/rex/docs/build/program-status
+psp() { # <state> [message]
+  [[ -t 1 && -n "${REX_BLOCK:-}" ]] || return 0
+  local msg=""
+  [[ -n "${2:-}" ]] && msg=":msg=$(printf '%s' "$2" | base64 | tr -d '\n=')"
+  printf '\033]7501;state=%s:app=brew-update%s\033\\' "$1" "$msg"
+}
+psp_exit() { # error record if the run dies part-way (set -e is off, so rare)
+  local rc=$?
+  [[ $rc -ne 0 ]] && psp error "Daily brew update failed (exit $rc)"
+}
+trap 'psp_exit; rm -f "$RUN_LOG" "$brewfile" "$before_versions" "$after_versions" "$linkage_report"' EXIT
+
 echo "==> daily update starting $(date '+%Y-%m-%d %H:%M:%S')"
 snapshot_versions > "$before_versions"
 
 echo "==> [1/5] safe-upgrade --self"
+psp working "[1/5] safe-upgrade --self"
 brew-safe-upgrade --self || echo "WARN: --self failed (continuing)"
 
 echo "==> [2/5] safe-upgrade --yes --min-age $MIN_AGE (installed packages)"
+psp working "[2/5] safe-upgrade --yes --min-age $MIN_AGE (installed packages)"
 brew-safe-upgrade --yes --min-age "$MIN_AGE" 2>&1 | tee -a "$RUN_LOG"
 
 echo "==> [3/5] reconcile declared set (retries previously-held installs)"
+psp working "[3/5] reconcile declared set (retries previously-held installs)"
 # Personal packages only on non-work machines — ask chezmoi (allowed here).
 personal_flag="--personal"
 if command -v chezmoi >/dev/null 2>&1; then
@@ -175,6 +195,7 @@ else
 fi
 
 echo "==> [4/5] staleness cap (held > ${STALENESS_CAP}d)"
+psp working "[4/5] staleness cap (held > ${STALENESS_CAP}d)"
 # Currently-held set: every "Held (too fresh): a b c" line from steps 2-3.
 now="$(date +%s)"
 held_now="$(grep 'Held (too fresh):' "$RUN_LOG" | sed 's/.*Held (too fresh)://' \
@@ -260,6 +281,7 @@ else
 fi
 
 echo "==> [5/5] sudo-required casks (sudo disabled unattended via HOMEBREW_NO_SUDO)"
+psp working "[5/5] sudo-required casks (sudo disabled unattended via HOMEBREW_NO_SUDO)"
 # Sudo is disabled for unattended runs (export above) and fails with a
 # recognizable message — as would any legacy no-tty prompt; attribute it to
 # the outdated pkg-installer casks (minus any merely age-held ones) and surface.
@@ -340,3 +362,4 @@ else
 fi
 
 echo "==> daily update done $(date '+%Y-%m-%d %H:%M:%S') (${SECONDS}s elapsed)"
+psp done "Daily brew update finished (${SECONDS}s)"

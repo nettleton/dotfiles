@@ -51,4 +51,12 @@ Host {{ onepasswordRead .op.urls.wl_home_wifi }}
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
+# The work Mac Studio is only reachable from inside the work network, so hop
+# through the work laptop (what the `wm` abbr does by hand). Lets plain ssh,
+# scp and Rex's ssh:// hosts reach it directly from here.
+Host {{ .work.hostnames.mac_studio }}
+  User {{ .work.user }}
+  ProxyJump {{ .work.user }}@{{ onepasswordRead .op.urls.wl_home_ip | trim }}
+  IdentityFile ~/.ssh/work_mac_studio.pub
+  {{- template "1password" }}
 {{ end }}

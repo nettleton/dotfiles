@@ -133,3 +133,11 @@ mise activate fish | source
 
 # 1Password shell plugins (brew, etc.)
 test -s "$HOME/.config/op/plugins.sh"; and source "$HOME/.config/op/plugins.sh"
+
+# Rex puts the directory of its server's `rex` CLI first on PATH in each
+# terminal it opens, but the PATH changes above (mise, fish_add_path) can push
+# it back or ahead of ~/.local/bin/rex. Put it first again so `rex` always
+# matches the server this terminal runs on.
+if set -q REX_BIN_DIR; and test -n "$REX_BIN_DIR"
+    fish_add_path --path --prepend --move $REX_BIN_DIR
+end
