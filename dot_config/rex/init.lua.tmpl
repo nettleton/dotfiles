@@ -43,6 +43,8 @@ for _, dir in ipairs({ "left", "right", "up", "down" }) do
 end
 rex.bind("resize/=", "pane.balance")
 rex.bind("resize/enter", "client.mode.exit")
+-- cmd+r was Rex's Refresh Sessions; it moves to shift+cmd+r.
+rex.bind("shift+cmd+r", "session.refresh")
 
 ---------------------------------------------------------------------------
 -- Resume rules: what comes back after the Rex server restarts.
