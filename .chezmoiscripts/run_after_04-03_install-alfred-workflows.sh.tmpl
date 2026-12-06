@@ -22,6 +22,10 @@
 #     history                       commit and HEAD; delete the ones HEAD dropped
 #   - anything else               -> leave it alone and print how to copy the
 #     (edited in Alfred)            edits back into the clone
+# Alfred rewrites info.plist when a workflow's settings change in Alfred
+# (Configure Workflow), with the same content in another order. A folder whose
+# only difference from a commit in HEAD's history is such an info.plist counts
+# as that commit: the commit's info.plist is put back, then the update runs.
 # Only HEAD's committed files are deployed; uncommitted edits in the clone are
 # not. prefs.plist and anything git doesn't track are never deleted.
 set -euo pipefail
@@ -94,6 +98,41 @@ find_commit() { # <clone> <tree> <rev-list args...>
   local clone=$1 tree=$2
   shift 2
   git -C "$clone" log --format='%H %T' "$@" | awk -v t="$tree" '$2 == t && !found { print $1; found = 1 }'
+}
+
+# Exit 0 if two plists hold the same content once workflow objects are put in
+# uid order (Alfred's re-save reorders them). Any other result, including a
+# file that won't parse, means "different".
+same_plist() { # <file> <file>
+  /usr/bin/python3 - "$1" "$2" <<'PY' 2>/dev/null
+import plistlib, sys
+
+def load(path):
+    with open(path, "rb") as f:
+        p = plistlib.load(f)
+    objs = p.get("objects") if isinstance(p, dict) else None
+    if isinstance(objs, list):
+        p["objects"] = sorted(objs, key=lambda o: str(o.get("uid", "")) if isinstance(o, dict) else "")
+    return p
+
+sys.exit(0 if load(sys.argv[1]) == load(sys.argv[2]) else 1)
+PY
+}
+
+# Newest commit in HEAD's history that <folder> (hashed as <tree>) matches
+# except for an info.plist Alfred re-saved with the same content.
+find_resaved() { # <clone> <tree> <folder>
+  local clone=$1 tree=$2 dir=$3 c
+  [ -f "$dir/info.plist" ] || return 0
+  for c in $(git -C "$clone" rev-list HEAD); do
+    git -C "$clone" diff-tree --quiet "$c" "$tree" -- ':(exclude)info.plist' || continue
+    git -C "$clone" show "$c:info.plist" >"$tmp/info.plist" 2>/dev/null || continue
+    if same_plist "$tmp/info.plist" "$dir/info.plist"; then
+      echo "$c"
+      return 0
+    fi
+  done
+  return 0
 }
 
 # Write HEAD's files into <dest>. With <from>, only what changed since that
@@ -187,7 +226,17 @@ for spec in ${repos[@]+"${repos[@]}"}; do
     fi
     [ "$tree" != "$head_tree" ] || continue # up to date
     from=$(find_commit "$clone" "$tree" HEAD)
-    if [ -n "$from" ]; then
+    if [ -z "$from" ]; then
+      from=$(find_resaved "$clone" "$tree" "$dest")
+      if [ -n "$from" ]; then
+        echo "alfred: workflows/$name: Alfred re-saved info.plist with the same content; putting back ${from:0:7}'s copy"
+        git -C "$clone" archive "$from" -- info.plist | tar -x -m -C "$dest" ||
+          { echo "alfred: warning: could not restore workflows/$name/info.plist"; continue; }
+      fi
+    fi
+    if [ -n "$from" ] && [ "$from" = "$head" ]; then
+      : # only info.plist's order differed, and it's restored
+    elif [ -n "$from" ]; then
       echo "alfred: updating workflows/$name (${from:0:7} -> ${head:0:7})"
       deploy "$clone" "$dest" "$from" || { echo "alfred: warning: update failed for workflows/$name"; continue; }
     else
