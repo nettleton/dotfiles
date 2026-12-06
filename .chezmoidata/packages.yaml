@@ -273,12 +273,32 @@ packages:
     - github.com/nettleton/alfred-browser-utils
     - github.com/nettleton/alfred-chrome-incognito
     - github.com/nettleton/alfred-elgato-key-light
+    - github.com/nettleton/alfred-email-templates
     - github.com/nettleton/alfred-lock-screen
     - github.com/nettleton/alfred-music
     - github.com/nettleton/alfred-note-utilities
     - github.com/nettleton/alfred-terminal
     - github.com/nettleton/alfred-vnc
     - github.com/nettleton/alfred-vpn
+  # Template collections for the alfred-email-templates workflow. Each entry
+  # is a git repo (host/owner/name) of *.tmpl files, cloned over HTTPS to
+  # ~/.config/alfred/email-templates/<name>
+  # by run_after_04-05_install-alfred-email-templates, which fetches and
+  # fast-forwards every clone on every apply. The clones are working copies:
+  # edit, commit and push in place; a clone that can't fast-forward is left
+  # alone with a warning. `machines` lists the machine types (personal, work)
+  # that get the collection. This repo is public, so work repos are written
+  # with WORK_DOMAIN and WORK_USER, which the script replaces with
+  # .work.domain and .work.user; the HTTPS URL is then rewritten to SSH by the
+  # work host's insteadOf in dot_gitconfig. Not installed on the wife/child
+  # machines.
+  alfred_email_templates:
+    - name: personal
+      repo: github.com/nettleton/email-templates-personal
+      machines: [personal]
+    - name: work
+      repo: insidelabs-git.WORK_DOMAIN/WORK_USER/email-templates
+      machines: [work]
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
   # fetched over HTTPS via the gh credential helper) holding plugin folders
   # (<folder>/plugin.json, script.js, ...) and/or templates/*.md. Cloned to

@@ -1,0 +1,98 @@
+{{- if and (eq .chezmoi.os "darwin") (not (or .is_wife_machine .is_child_machine)) -}}
+#!/bin/bash
+# Clone/update the email template collections declared in
+# .chezmoidata/packages.yaml (packages.alfred_email_templates) for the
+# alfred-email-templates workflow.
+#
+# Each collection is a git repo of *.tmpl files, cloned to
+# ~/.config/alfred/email-templates/<name>, where the workflow finds it. Only
+# the collections whose `machines` include this machine's type are installed.
+# Work repos are declared with WORK_DOMAIN/WORK_USER (packages.yaml is
+# public); they're filled in from .work.domain and .work.user here.
+#
+# Runs on every `chezmoi apply` (run_after_, not run_onchange_): the only way
+# to see a push is to fetch. Fetches run in parallel. github.com repos go over
+# HTTPS through the gh credential helper (like nettleton/tap); work hosts are
+# rewritten to SSH by dot_gitconfig's insteadOf, so they use the 1Password SSH
+# agent. Offline, the clones are used as they are. Silent when nothing changed.
+#
+# The clones are working copies, not deploy mirrors: templates are edited,
+# committed and pushed in place. So a clone is only ever fast-forwarded. When
+# it can't be (local commits, or uncommitted edits to the files the pull would
+# change), it is left alone with a warning. Collections dropped from the list
+# are not deleted.
+set -euo pipefail
+
+DEST_ROOT="$HOME/.config/alfred/email-templates"
+export GIT_TERMINAL_PROMPT=0
+# Give up on a stalled transfer instead of hanging the apply.
+GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15)
+
+# Collections for this machine: "<name> <host/owner/repo>".
+collections=(
+{{- range .packages.alfred_email_templates }}
+{{-   if or (and $.is_personal_machine (has "personal" .machines)) (and $.is_work_machine (has "work" .machines)) }}
+  "{{ .name }} {{ .repo | replace "WORK_DOMAIN" $.work.domain | replace "WORK_USER" $.work.user }}"
+{{-   end }}
+{{- end }}
+)
+[ ${#collections[@]} -gt 0 ] || exit 0
+
+mkdir -p "$DEST_ROOT"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Fetch every existing clone in parallel.
+fetch_pids=()
+fetch_names=()
+for entry in "${collections[@]}"; do
+  name="${entry%% *}"
+  clone="$DEST_ROOT/$name"
+  [ -d "$clone/.git" ] || continue
+  git "${GIT_NET[@]}" -C "$clone" fetch --quiet origin >"$tmp/fetch-$name.log" 2>&1 &
+  fetch_pids+=($!)
+  fetch_names+=("$name")
+done
+fetch_failed=" "
+for i in ${fetch_pids[@]+"${!fetch_pids[@]}"}; do
+  wait "${fetch_pids[$i]}" || fetch_failed="$fetch_failed${fetch_names[$i]} "
+done
+
+for entry in "${collections[@]}"; do
+  name="${entry%% *}"
+  spec="${entry#* }"
+  host="${spec%%/*}"
+  path="${spec#*/}"
+  clone="$DEST_ROOT/$name"
+
+  if [ ! -e "$clone" ]; then
+    echo "email-templates: cloning $spec into $name"
+    git "${GIT_NET[@]}" clone --quiet "https://${host}/${path}.git" "$clone" ||
+      echo "email-templates: warning: clone failed for $spec; skipping"
+    continue
+  fi
+  if [ ! -d "$clone/.git" ]; then
+    echo "email-templates: warning: $clone is not a git clone; left it alone"
+    continue
+  fi
+  case "$fetch_failed" in
+  *" $name "*)
+    echo "email-templates: warning: fetch failed for $name; using the clone as it is"
+    sed -n '1s/^/  /p' "$tmp/fetch-$name.log"
+    continue
+    ;;
+  esac
+  git -C "$clone" rev-parse -q --verify '@{u}' >/dev/null 2>&1 || continue # no upstream
+  # Up to date, or only local commits not pushed yet.
+  ! git -C "$clone" merge-base --is-ancestor '@{u}' HEAD || continue
+  before=$(git -C "$clone" rev-parse --short HEAD)
+  if git -C "$clone" merge --ff-only --quiet '@{u}' >/dev/null 2>&1; then
+    echo "email-templates: updated $name ($before -> $(git -C "$clone" rev-parse --short HEAD))"
+  else
+    echo "email-templates: warning: $name can't fast-forward to $(git -C "$clone" rev-parse --abbrev-ref '@{u}'); left it alone"
+    printf '  Check it with: git -C %q status\n' "$clone"
+  fi
+done
+
+exit 0
+{{ end -}}
