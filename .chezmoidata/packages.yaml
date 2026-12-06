@@ -169,7 +169,6 @@ packages:
       - hazel
       - moneydance
       - openin
-      - receipts
       - resilio-sync
       - signal
       - tailscale-app
