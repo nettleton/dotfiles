@@ -1,0 +1,24 @@
+{{- if (and (eq .chezmoi.os "darwin") (or .is_personal_machine .is_work_machine)) -}}
+#!/bin/bash
+# Reload Rex's configuration (~/.config/rex/init.lua) after it changes.
+#
+# The Rex server loads init.lua, and it runs on its own (Rex Server.app,
+# started by Rex.app but not stopped with it), so quitting Rex doesn't pick
+# up a new file: only `rex config reload` or a server restart does.
+#
+# init.lua fingerprint: {{ includeTemplate "dot_config/rex/init.lua.tmpl" . | sha256sum }}
+#
+# run_onchange_after_: re-runs when the rendered init.lua changes. No server
+# running is fine: the next one loads the new file.
+set -uo pipefail
+
+rex_bin="/opt/homebrew/bin/rex"
+[ -x "$rex_bin" ] || exit 0
+
+if ! out="$(REX_AUTOSTART=0 "$rex_bin" config reload 2>&1)"; then
+  grep -q "no Rex server is running" <<<"$out" && exit 0
+  echo "rex: 'rex config reload' failed; run 'rex config check' to see why:" >&2
+  printf '%s\n' "$out" >&2
+fi
+exit 0
+{{- end -}}
