@@ -1,19 +1,95 @@
 #!/usr/bin/env bash
 # <bitbar.title>Cisco Secure Client VPN status</bitbar.title>
-# <bitbar.version>v1.0</bitbar.version>
+# <bitbar.version>v1.1</bitbar.version>
 # <bitbar.author>Joshua Wang</bitbar.author>
 # <bitbar.author.github>nettleton</bitbar.author.github>
 # <bitbar.desc>Displays VPN status</bitbar.desc>
 # <bitbar.dependencies>/opt/cisco/secureclient/bin/vpn</bitbar.dependencies>
+#
+# One `vpn stats` call gives the state, the server, the connection's age and
+# the time until the head end disconnects it. Besides the menu, every run
+# writes them to ~/.cache/vpn/status.json, which the Alfred VPN workflow
+# (github.com/nettleton/alfred-vpn) reads instead of asking the slow vpn CLI:
+#
+#   {"version": 1, "source": "swiftbar", "checked_at": <epoch>,
+#    "state": "connected" | "disconnected" | <other, lowercased> | "unknown",
+#    "host": "<server address>" | "",
+#    "connected_at": <epoch> | null, "disconnect_at": <epoch> | null}
+#
+# The secureclient fish function refreshes this plugin after it connects or
+# disconnects, so the cache follows changes made from a terminal.
 
 VPN="/opt/cisco/secureclient/bin/vpn"
+CACHE_DIR="$HOME/.cache/vpn"
+CACHE="$CACHE_DIR/status.json"
 
-if $VPN state | grep -iq "state: connected"; then
+now=$(date +%s)
+stats=$("$VPN" stats 2>/dev/null)
+rc=$?
+
+field() { # value after "<name>:" in the stats output
+  printf '%s\n' "$stats" | sed -n "s/^[[:space:]]*$1:[[:space:]]*//p" | head -1
+}
+
+state=$(field "Connection State" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z ')
+if [ -z "$state" ]; then
+  [ $rc -eq 0 ] && state="disconnected" || state="unknown"
+fi
+host=$(printf '%s\n' "$stats" | sed -n 's/.*notice: Connected to \([A-Za-z0-9.-]*[A-Za-z0-9]\)\.*$/\1/p' | tail -1)
+
+# Duration: [N Day(s) ]HH:MM:SS
+dur_s=$(field "Duration" | awk '{
+  d = 0; t = $0
+  if (match(t, /[0-9]+ [Dd]ays?/)) { d = substr(t, RSTART, RLENGTH) + 0; t = substr(t, RSTART + RLENGTH) }
+  gsub(/[^0-9:]/, "", t)
+  if (split(t, p, ":") != 3) exit
+  print d * 86400 + p[1] * 3600 + p[2] * 60 + p[3]
+}')
+# Session Disconnect: "10 Hours 21 Minutes Remaining" (any of Days/Hours/Minutes/Seconds)
+left_s=$(field "Session Disconnect" | awk '/Remaining/ {
+  s = 0; f = 0
+  for (i = 1; i < NF; i++) {
+    if ($i !~ /^[0-9]+$/) continue
+    u = tolower($(i + 1)); f = 1
+    if (u ~ /^day/) s += $i * 86400; else if (u ~ /^hour/) s += $i * 3600
+    else if (u ~ /^min/) s += $i * 60; else if (u ~ /^sec/) s += $i
+  }
+  if (f) print s
+}')
+
+connected_at=null
+disconnect_at=null
+if [ "$state" = "connected" ]; then
+  [ -n "$dur_s" ] && connected_at=$((now - dur_s))
+  [ -n "$left_s" ] && disconnect_at=$((now + left_s))
+  # The CLI sometimes says "Not Available" for a moment; keep the last
+  # check's times while it's still the same connection.
+  if [ "$connected_at" = null ] || [ "$disconnect_at" = null ]; then
+    prev=$(/usr/bin/jq -r --arg host "$host" \
+      'select(.state == "connected" and .host == $host) | "\(.connected_at) \(.disconnect_at)"' \
+      "$CACHE" 2>/dev/null)
+    if [ -n "$prev" ]; then
+      [ "$connected_at" = null ] && connected_at=${prev% *}
+      [ "$disconnect_at" = null ] && disconnect_at=${prev#* }
+    fi
+  fi
+else
+  host=""
+fi
+
+mkdir -p "$CACHE_DIR"
+if tmp=$(mktemp "$CACHE_DIR/.status.XXXXXX"); then
+  printf '{"version": 1, "source": "swiftbar", "checked_at": %s, "state": "%s", "host": "%s", "connected_at": %s, "disconnect_at": %s}\n' \
+    "$now" "$state" "$host" "$connected_at" "$disconnect_at" >"$tmp" && mv -f "$tmp" "$CACHE"
+  rm -f "$tmp"
+fi
+
+if [ "$state" = "connected" ]; then
   echo ":lock.fill:"
   echo "---"
-  VPN_SESSION_END_DURATION=$($VPN stats | grep -oEi "([0-9]+) Hours ([0-9]+)" | sed 's/ Hours /:/')
-
-  echo "Connected (Expires in $VPN_SESSION_END_DURATION) | refresh=false"
+  expires=""
+  [ -n "$left_s" ] && expires=" (Expires in $((left_s / 3600)):$(printf '%02d' $((left_s % 3600 / 60))))"
+  echo "Connected${host:+ to $host}$expires | refresh=false"
 else
   echo ":lock.open.fill:"
   echo "---"

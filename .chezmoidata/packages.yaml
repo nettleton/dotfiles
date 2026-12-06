@@ -278,6 +278,7 @@ packages:
     - github.com/nettleton/alfred-note-utilities
     - github.com/nettleton/alfred-terminal
     - github.com/nettleton/alfred-vnc
+    - github.com/nettleton/alfred-vpn
   # NotePlan plugins and templates. Each entry is a git repo (host/owner/name,
   # fetched over HTTPS via the gh credential helper) holding plugin folders
   # (<folder>/plugin.json, script.js, ...) and/or templates/*.md. Cloned to

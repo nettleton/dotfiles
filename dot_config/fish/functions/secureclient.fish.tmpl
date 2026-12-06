@@ -10,9 +10,23 @@ function secureclient
         set VPN_HOST "zakim.{{ .work.domain }}"
       end
       printf %s\n%s\n $WORK_USER (op item get {{ .work.companyname }} --fields password --reveal) | $VPN -s connect "$VPN_HOST"
+      __secureclient_refresh_status
     case disconnect
       $VPN disconnect
+      __secureclient_refresh_status
     case '*'
       echo "Unrecognized option $argv[1]"
   end
+end
+
+# Re-run the SwiftBar VPN plugin, which rewrites ~/.cache/vpn/status.json (read
+# by the Alfred VPN workflow), so both show the new state right away. Drops the
+# Alfred workflow's "connecting…" marker either way, since the action is over.
+function __secureclient_refresh_status
+  set -l status_save $status
+  rm -f $HOME/.cache/vpn/pending.json
+  if pgrep -xq SwiftBar
+    open -g "swiftbar://refreshplugin?name=secureclientstatus"
+  end
+  return $status_save
 end
