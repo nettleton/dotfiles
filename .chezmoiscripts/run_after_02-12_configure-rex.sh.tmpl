@@ -44,10 +44,16 @@ prefix="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || echo /opt/homebrew)"
 rex_bin="$prefix/bin/rex"
 # Without the cask (Rex.app installed by hand from the website, e.g. on a Mac
 # where the user isn't an admin and the cask can't install), nothing links
-# the CLI; use the one inside the app bundle.
-bundled_rex="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
-if [ ! -x "$rex_bin" ] && [ -x "$bundled_rex" ]; then
-  rex_bin="$bundled_rex"
+# the CLI; use the one inside the app bundle. On work machines brew.env sets
+# --appdir, so Rex.app is in ~/Applications; elsewhere it's in /Applications.
+if [ ! -x "$rex_bin" ]; then
+  for app_dir in /Applications "$HOME/Applications"; do
+    bundled_rex="$app_dir/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+    if [ -x "$bundled_rex" ]; then
+      rex_bin="$bundled_rex"
+      break
+    fi
+  done
 fi
 if [ ! -x "$rex_bin" ]; then
   echo "rex: rex CLI not found in $prefix/bin or Rex.app — skipping (is the rex-app cask installed, or held by the age gate?)"
@@ -71,7 +77,8 @@ export REX_AUTOSTART=0
 # then sends every setting to exactly this client.
 app_client() {
   local pid
-  pid="$(pgrep -U "$UID" -xf /Applications/Rex.app/Contents/MacOS/Rex | head -n 1)"
+  # /Applications or ~/Applications (work machines; see brew.env).
+  pid="$(pgrep -U "$UID" -xf "(/Applications|$HOME/Applications)/Rex\.app/Contents/MacOS/Rex" | head -n 1)"
   [ -n "$pid" ] || return 0
   "$rex_bin" client ls --json 2>/dev/null | /opt/homebrew/bin/jq -r --argjson pid "$pid" \
     '[.clients[] | select(.info.kind == "app" and .principal.transport == "unix"

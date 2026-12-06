@@ -38,7 +38,8 @@ export GIT_TERMINAL_PROMPT=0
 # Give up on a stalled transfer instead of hanging the apply.
 GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15)
 
-apps=(/Applications/Alfred*.app)
+# ~/Applications on work machines (brew.env sets --appdir there).
+apps=(/Applications/Alfred*.app "$HOME"/Applications/Alfred*.app)
 if [ ${#apps[@]} -eq 0 ]; then
   exit 0 # Alfred not installed
 fi

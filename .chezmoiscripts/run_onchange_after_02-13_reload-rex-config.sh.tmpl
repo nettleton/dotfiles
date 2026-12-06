@@ -13,8 +13,12 @@
 set -uo pipefail
 
 rex_bin="/opt/homebrew/bin/rex"
-# Rex.app installed by hand (no cask): use the CLI inside the app bundle.
-[ -x "$rex_bin" ] || rex_bin="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+# Rex.app installed by hand (no cask): use the CLI inside the app bundle,
+# in ~/Applications on work machines (brew.env sets --appdir there).
+for app_dir in /Applications "$HOME/Applications"; do
+  [ -x "$rex_bin" ] && break
+  rex_bin="$app_dir/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+done
 [ -x "$rex_bin" ] || exit 0
 
 if ! out="$(REX_AUTOSTART=0 "$rex_bin" config reload 2>&1)"; then
