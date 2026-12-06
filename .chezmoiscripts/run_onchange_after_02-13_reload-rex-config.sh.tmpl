@@ -13,6 +13,8 @@
 set -uo pipefail
 
 rex_bin="/opt/homebrew/bin/rex"
+# Rex.app installed by hand (no cask): use the CLI inside the app bundle.
+[ -x "$rex_bin" ] || rex_bin="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 [ -x "$rex_bin" ] || exit 0
 
 if ! out="$(REX_AUTOSTART=0 "$rex_bin" config reload 2>&1)"; then

@@ -3,7 +3,8 @@
 # Rex terminal (https://www.superlogical.com/rex/), beside kitty.
 #
 # Rex.app comes from the `rex-app` cask (01 installs it). The cask links the
-# rex CLI to $HOMEBREW_PREFIX/bin/rex and generates its completions. Rex.app
+# rex CLI to $HOMEBREW_PREFIX/bin/rex and generates its completions; without
+# the cask (installed by hand), the CLI inside Rex.app is used instead. Rex.app
 # updates itself (auto_updates), so brew/safe-upgrade leave its version alone.
 # This script wires it up:
 #
@@ -41,8 +42,15 @@ fi
 
 prefix="$(/opt/homebrew/bin/brew --prefix 2>/dev/null || echo /opt/homebrew)"
 rex_bin="$prefix/bin/rex"
+# Without the cask (Rex.app installed by hand from the website, e.g. on a Mac
+# where the user isn't an admin and the cask can't install), nothing links
+# the CLI; use the one inside the app bundle.
+bundled_rex="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+if [ ! -x "$rex_bin" ] && [ -x "$bundled_rex" ]; then
+  rex_bin="$bundled_rex"
+fi
 if [ ! -x "$rex_bin" ]; then
-  echo "rex: $rex_bin not found — skipping (is the rex-app cask installed, or held by the age gate?)"
+  echo "rex: rex CLI not found in $prefix/bin or Rex.app — skipping (is the rex-app cask installed, or held by the age gate?)"
   exit 0
 fi
 
