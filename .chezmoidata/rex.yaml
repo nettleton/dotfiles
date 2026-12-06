@@ -8,3 +8,39 @@ rex:
   ios_ssh_key:
     personal: false
     work: false
+
+  # Rex.app settings, applied by 02-12 through the app's own actions
+  # (`rex do client.setting.<key> --args <value>`, keys in sorted order). A scalar is
+  # sent as {"value": ...}; a map is sent as the args as-is. List them with
+  # `rex -C <client> actions` (`--json` shows each one's choices). A change
+  # made in Rex's Settings sticks until this list or 02-12 changes; then the
+  # next apply puts every setting here back.
+  settings:
+    # Theme. 02-12 still imports kitty's theme (kitty-current); set
+    # themes.dark.palette back to the ID it gets
+    # (`defaults read com.superlogical.rex Workspace.darkThemeID`) to return to
+    # it. Built-in theme IDs are in Rex.app's
+    # Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json.
+    interface.appearance.scheme: dark
+    themes.dark.palette: midnight-tundra
+
+    # Font: Menlo at kitty's font_size.
+    terminal.typography.font: Menlo
+    terminal.typography.size: 12
+
+    # Tabs down the left side.
+    interface.toolbar.layout: left
+
+    # Program Status: no macOS notifications and no sounds, from Rex or from
+    # programs inside it. Status only shows on the tabs. The per-status lines
+    # also turn notifications/sounds off, so turning the global switches back
+    # on in Settings still stays quiet.
+    notifications.activity.system_notifications: false
+    notifications.activity.sounds: false
+    notifications.activity.dock_badge: false
+    notifications.activity.tab_activity: true
+    notifications.macos.terminal_notifications: false
+    notifications.activity.status_working: &quiet {notifications: false, sound: false, tabs: true, dock_badge: false}
+    notifications.activity.status_blocked: *quiet
+    notifications.activity.status_error: *quiet
+    notifications.activity.status_done: *quiet

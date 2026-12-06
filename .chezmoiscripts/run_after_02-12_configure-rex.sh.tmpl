@@ -14,8 +14,9 @@
 #      hook that lets Rex resume Claude Code after a restart. The hook goes in
 #      ~/.claude/settings.json; modify_private_settings.json keeps it there.
 #   3. App settings that init.lua can't hold yet (its rex.set only covers
-#      resume rules today): kitty's theme, font and size, and notifications
-#      and sounds off (Program Status shows on tabs only). These are Rex.app's own `client.setting.*` /
+#      resume rules today), listed in .rex.settings (.chezmoidata/rex.yaml):
+#      theme, font, toolbar layout, and notifications and sounds off
+#      (Program Status shows on tabs only). These are Rex.app's own `client.setting.*` /
 #      `client.theme.import` actions, so they need the app running: it is
 #      opened in the background if it isn't. Rex.app also refuses them until
 #      Remote Control is on (Rex > Settings > General, off by default; the
@@ -79,7 +80,7 @@ if [ -z "$client" ]; then
   done
 fi
 if [ -z "$client" ]; then
-  echo "rex: Rex.app isn't connected; theme/font/notification settings not applied (the next chezmoi apply tries again)" >&2
+  echo "rex: Rex.app isn't connected; app settings not applied (the next chezmoi apply tries again)" >&2
   exit 0
 fi
 
@@ -87,7 +88,7 @@ fi
 # alone so the next apply tries again.
 if ! out="$("$rex_bin" "do" -C "$client" client.setting.interface.appearance.scheme --args '{"value": "dark"}' 2>&1)"; then
   if grep -q "not accepting actions" <<<"$out"; then
-    echo "rex: Remote Control is off in Rex.app, so theme/font/notification settings weren't applied. Turn it on in Rex > Settings > General; the next chezmoi apply applies them." >&2
+    echo "rex: Remote Control is off in Rex.app, so app settings weren't applied. Turn it on in Rex > Settings > General; the next chezmoi apply applies them." >&2
     exit 0
   fi
 fi
@@ -99,31 +100,19 @@ setting() { # <action> <json args>
     || { echo "rex: $1 failed: $out" >&2; failed=1; }
 }
 
-# Theme: kitty's palette, converted by chezmoi (dot_config/rex/themes/).
+# Kitty's palette, converted by chezmoi (dot_config/rex/themes/). Imported
+# so it stays one setting away, even while another theme is selected.
 setting client.theme.import "{\"path\": \"$HOME/.config/rex/themes/kitty-current.ghostty\"}"
-setting client.setting.interface.appearance.scheme '{"value": "dark"}'
 
-# Font: kitty's font_family and font_size.
-setting client.setting.terminal.typography.font '{"value": "JetBrainsMono Nerd Font Mono"}'
-setting client.setting.terminal.typography.size '{"value": 12}'
-
-# Program Status: no macOS notifications and no sounds, from Rex or from
-# programs inside it. Status only shows on the tabs. The per-status lines
-# also turn notifications/sounds off, so turning the global switches back on
-# in Settings still stays quiet.
-setting client.setting.notifications.activity.system_notifications '{"value": false}'
-setting client.setting.notifications.activity.sounds '{"value": false}'
-setting client.setting.notifications.activity.dock_badge '{"value": false}'
-setting client.setting.notifications.activity.tab_activity '{"value": true}'
-setting client.setting.notifications.macos.terminal_notifications '{"value": false}'
-for status in working blocked error done; do
-  setting "client.setting.notifications.activity.status_$status" '{"notifications": false, "sound": false, "tabs": true, "dock_badge": false}'
-done
+# Everything else: .rex.settings in .chezmoidata/rex.yaml.
+{{- range $key, $value := .rex.settings }}
+setting client.setting.{{ $key }} {{ (kindIs "map" $value | ternary $value (dict "value" $value)) | toJson | squote }}
+{{- end }}
 
 # A failed setting leaves $STATE alone, so the next apply tries again.
 if [ "$failed" -eq 0 ]; then
   mkdir -p "$(dirname "$STATE")"
   [ -n "$fingerprint" ] && printf '%s\n' "$fingerprint" > "$STATE"
-  echo "rex: theme, font and notification settings applied"
+  echo "rex: app settings applied"
 fi
 {{- end -}}
