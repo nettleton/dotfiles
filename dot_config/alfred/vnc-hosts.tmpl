@@ -1,16 +1,19 @@
 {{- /* Hosts for the alfred-vnc workflow (keyword `vnc`).
-       One per line: <direct|ssh> <host> <label>. "ssh" tunnels through the
-       SSH host of that name (ProxyJump from ~/.ssh/config). Rendered empty,
-       and so not written, on machines with nothing to reach. */ -}}
+       One per line: <direct|ssh> [<user>@]<host> <label>. "ssh" tunnels
+       through the SSH host of that name (ProxyJump from ~/.ssh/config).
+       <user> is the VNC login; without it Screen Sharing prefills the local
+       user name. Rendered empty, and so not written, on machines with
+       nothing to reach. */ -}}
 {{- $self := printf "%s." .targetname -}}
+{{- $u := .work.user -}}
 {{- if .is_personal_machine -}}
-ssh     {{ .work.hostnames.mac_studio }}  Mac Studio
-direct  {{ onepasswordRead .op.urls.wl_home_ip }}  Work laptop
+ssh     {{ $u }}@{{ .work.hostnames.mac_studio }}  Mac Studio
+direct  {{ $u }}@{{ onepasswordRead .op.urls.wl_home_ip }}  Work laptop
 {{ else if .is_work_machine -}}
 {{-   if not (hasPrefix $self .work.hostnames.mac_studio) -}}
-direct  {{ .work.hostnames.mac_studio }}  Mac Studio
+direct  {{ $u }}@{{ .work.hostnames.mac_studio }}  Mac Studio
 {{ end -}}
 {{-   if not (hasPrefix $self .work.hostnames.mac_laptop) -}}
-direct  {{ .work.hostnames.mac_laptop }}  Work laptop
+direct  {{ $u }}@{{ .work.hostnames.mac_laptop }}  Work laptop
 {{ end -}}
 {{- end -}}
