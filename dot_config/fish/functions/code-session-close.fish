@@ -350,7 +350,7 @@ function __csx_rex --argument-names do_rm --description "csx for a coding sessio
         __cs_remove_worktree; or echo "code-session: worktree kept; closing session panes"
     end
 
-    rm -f "$file" "$reg/$uuid.tty"
+    rm -f "$file" "$reg/$uuid.tty" ~/.local/state/nvim/sessions/code-session-$uuid.vim
 
     # Close every pane. Do the one we're sitting in last, since that ends this shell.
     for b in $panes

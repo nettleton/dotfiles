@@ -14,6 +14,16 @@
 # resumed agent starts with a fresh environment. So on Rex the session's
 # variables are also written to ~/.cache/code-session/rex/<agent uuid>.fish,
 # and conf.d/code-session-rex.fish re-exports them in every pane on startup.
+# The nvim pane saves a Vim session as you work and comes back with it
+# (nvim/lua/rex_session.lua).
+#
+# Rex sessions: one per repo, labeled with the repo's name, holding a window
+# (Rex's tab) for the main checkout and for each managed worktree. `cs` builds
+# in the current tab when it's in the repo's session, or when it's a session
+# of its own and the repo has none (it's renamed for the repo); otherwise it
+# opens a tab in the repo's session, creating the session if needed, and
+# brings Rex.app there. A tab starts as the worktree's slug (or the main
+# checkout's branch), and the agent renames it after its task.
 #
 # Usage:
 #   cs [dir] [agent...]      session for dir (default: cwd). In a repo that has
@@ -82,11 +92,12 @@ function __cs_current_worktree --description "Path of the managed worktree conta
     echo "$top"
 end
 
-function __cs_main_worktree --description "Path of the repo's main (non-managed) worktree, from anywhere in the repo"
+function __cs_main_worktree --argument-names dir --description "Path of the repo's main (non-managed) worktree, from anywhere in the repo (default: cwd)"
     # --git-common-dir resolves to the MAIN checkout's .git even from a linked
     # worktree, so a slug always resolves against <repo>, never the worktree
     # we happen to be standing in (that was the <repo>-foo-foo bug).
-    set -l common (git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+    test -n "$dir"; or set dir (pwd)
+    set -l common (git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
     test -n "$common"; or return 1
     dirname "$common"
 end
@@ -165,11 +176,7 @@ function __cs_open_tab --argument-names dir --description "Open a coding session
     end
     switch (__cs_term)
         case rex
-            # A new window (Rex's tab) in this terminal's session. The command
-            # goes through the login shell's environment, so PATH is set up.
-            rex window new -s "$REX_BLOCK" --cwd "$dir" $env_args -- \
-                (status fish-path) -l -i -C "code-session --build '$dir'" >/dev/null
-            or echo "code-session: failed to open a new Rex window"
+            __cs_rex_open_tab "$dir" $env_args
         case kitty
             kitty @ launch --type=tab --cwd "$dir" $env_args fish -l -i -C "code-session --build '$dir'"
             or echo "code-session: failed to open a new tab (is kitty remote control enabled?)"
@@ -185,6 +192,101 @@ end
 
 function __cs_rex_uuid --argument-names block --description "A Rex block ID without its block: prefix"
     string replace -r '^block:' '' -- "$block"
+end
+
+function __cs_rex_label --argument-names dir --description "Rex session label for dir: its repo's name (worktrees included), else the dir's"
+    set -l main (__cs_main_worktree "$dir")
+    test -n "$main"; or set main "$dir"
+    basename "$main"
+end
+
+function __cs_rex_tab_label --argument-names dir --description "Starting Rex tab label for dir: the worktree's slug, else the branch"
+    # The session already carries the repo's name. The agent renames the tab
+    # after its task (hooks/executable_code-session-tab-name.sh).
+    set -l top (git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+    set -l main (__cs_main_worktree "$dir")
+    if test -n "$top"; and string match -q -- (__cs_root)/'*' "$top"
+        string replace -- (basename "$main")- '' (basename "$top")
+        return
+    end
+    set -l branch (git -C "$dir" branch --show-current 2>/dev/null)
+    test -n "$branch"; and echo $branch; or basename "$dir"
+end
+
+function __cs_rex_session_id --argument-names label --description "ID of the Rex session labeled label, if any"
+    rex session ls --json 2>/dev/null | python3 -c '
+import json, sys
+for s in json.load(sys.stdin).get("sessions", []):
+    if s.get("label") == sys.argv[1]:
+        print(s["session_id"])
+        break
+' "$label"
+end
+
+function __cs_rex_here --description "This terminal's Rex session ID, then how many windows it has"
+    rex session inspect --json 2>/dev/null | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print(s["session_id"])
+print(len(s.get("windows", [])))
+'
+end
+
+function __cs_rex_show --argument-names session window --description "Best effort: bring this Mac's Rex.app to a session's window"
+    # The app's own connection, found by its pid (as in run_after_02-12).
+    set -l pid (pgrep -U (id -u) -xf "(/Applications|$HOME/Applications)/Rex\.app/Contents/MacOS/Rex" | head -n 1)
+    test -n "$pid"; or return 1
+    set -l client (rex client ls --json 2>/dev/null | python3 -c '
+import json, sys
+for c in json.load(sys.stdin).get("clients", []):
+    p = c.get("principal", {})
+    if (c.get("info") or {}).get("kind") == "app" and p.get("transport") == "unix" \
+            and p.get("pid") == int(sys.argv[1]) and c.get("connection_state") == "connected":
+        print(c["client_id"])
+        break
+' $pid)
+    test -n "$client"; or return 1
+    # In the background: Rex.app can take a while to answer (or never does,
+    # with Remote Control off), and the tab is open either way.
+    rex -C "$client" do session.select session_id=$session window_id=$window >/dev/null 2>&1 &
+    disown
+end
+
+function __cs_rex_open_tab --argument-names dir --description "Open a coding session for dir in a new window of its repo's Rex session"
+    # Rex: one session per repo, labeled with the repo's name, and a window
+    # (Rex's tab) per checkout: the main one and each managed worktree. The
+    # session is created if there isn't one yet. Extra arguments go to
+    # `rex window new` (e.g. --env); after a --, the agent command (default:
+    # the machine default).
+    set -l extra $argv[2..]
+    set -l agent
+    if set -l i (contains -i -- -- $extra)
+        set agent $extra[$i..]
+        set -e agent[1]
+        set -e extra[$i..]
+    end
+    set -l label (__cs_rex_label "$dir")
+    set -l session (__cs_rex_session_id "$label")
+    # The command goes through the login shell's environment, so PATH is set up.
+    set -l cmd (status fish-path) -l -i -C (string join ' ' -- code-session --build (string escape -- "$dir" $agent))
+    set -l window
+    if test -n "$session"
+        set window (rex window new -s "$session" --cwd "$dir" $extra --json -- $cmd | __cs_json_get window_id)
+    else
+        set -l json (rex session new "$label" --cwd "$dir" $extra --json -- $cmd | string collect)
+        set session (printf '%s' $json | __cs_json_get session_id)
+        set window (printf '%s' $json | __cs_json_get initial_windows.0.window_id)
+    end
+    if test -z "$session"; or test -z "$window"
+        echo "code-session: failed to open a Rex window for $label"
+        return 1
+    end
+    # Created elsewhere than this terminal's session: go there.
+    set -l here (__cs_rex_here)
+    if test "$session" != "$here[1]"
+        echo "code-session: opened "(basename "$dir")" in Rex session '$label'"
+        __cs_rex_show "$session" "$window"
+    end
 end
 
 function __cs_json_get --argument-names path --description "Read one value from JSON on stdin; path like block_ids.0"
@@ -240,7 +342,7 @@ function __cs_build_layout_rex --argument-names dir --description "Build the spl
     set -l me $REX_BLOCK
     set -l uuid (__cs_rex_uuid "$me")
     set -l nvim_sock "/tmp/nvim-rex-$uuid.sock"
-    set -l title "Coding Session: "(basename "$dir")
+    set -l title (__cs_rex_tab_label "$dir")
     set -l fish_bin (status fish-path)
 
     # Every split names its anchor block explicitly (never "the focused
@@ -276,8 +378,10 @@ function __cs_build_layout_rex --argument-names dir --description "Build the spl
     # server restart (conf.d/code-session-rex.fish sources it).
     set -l reg (__cs_rex_dir)
     mkdir -p "$reg"
-    # Drop files for sessions that are long gone (csx removes its own).
+    # Drop files for sessions that are long gone (csx removes its own),
+    # including the nvim session files nvim/lua/rex_session.lua saves.
     find "$reg" -type f -mtime +30 -delete 2>/dev/null
+    find ~/.local/state/nvim/sessions -name 'code-session-*.vim' -mtime +30 -delete 2>/dev/null
     printf 'set -gx %s %s\n' \
         CODING_SESSION_AGENT_REX_BLOCK (string escape -- "$me") \
         CODING_SESSION_NVIM_REX_BLOCK (string escape -- "$nvim_block") \
@@ -481,6 +585,21 @@ function code-session -d "Turn a kitty or Rex tab into a coding session layout; 
                     echo "code-session: unrecognized choice '$ans'"
                     return 1
             end
+        end
+    end
+
+    # Rex: build here when this is the repo's session, or when this tab is a
+    # session of its own and the repo has none yet (it's renamed for the
+    # repo). Otherwise the session goes in a tab of the repo's session.
+    if test (__cs_term) = rex
+        set -l label (__cs_rex_label "$dir")
+        set -l session (__cs_rex_session_id "$label")
+        set -l here (__cs_rex_here)
+        if test -z "$session"; and test "$here[2]" = 1
+            rex session rename "$label" >/dev/null
+        else if test -n "$here[1]"; and test "$session" != "$here[1]"
+            __cs_rex_open_tab "$dir" -- $agent
+            return
         end
     end
 

@@ -72,9 +72,21 @@ rex.bind("ctrl+alt+shift+cmd+p", "client.palette.toggle")
 -- `rex skill setup` installs (run_after_02-12_configure-rex does
 -- that). Nothing to add here for a plain `claude`.
 
--- nvim in a code-session pane runs as `nvim --listen <socket>`. Bring it back
--- with the same socket, so the agent's CODING_SESSION_NVIM_SOCK still works.
--- Plain `nvim` (no file) in any pane comes back too, empty.
+-- nvim reports `nvim -S <session file>` each time it saves a session
+-- (dot_config/nvim/lua/rex_session.lua), and a code-session's nvim pane
+-- saves one as you work, so it comes back with its buffers and windows. -S
+-- runs the file as a script, so only files in nvim's sessions directory are
+-- trusted. --listen keeps the code-session socket the agent talks to.
+-- https://www.superlogical.com/rex/docs/customize/resume-rules#example-neovim-sessions
+rex.set("resume.trust.nvim-session", {
+  command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/sessions") },
+  flags = { ["--listen"] = { "keep", values = 1 } },
+})
+
+-- Until nvim has reported (a report always wins over detection): a
+-- code-session pane's `nvim --listen <socket>` comes back with the same
+-- socket but no files, and plain `nvim` (no file) in any pane comes back
+-- empty.
 rex.set("resume.trust.nvim", {
   command = { "nvim" },
   flags = { ["--listen"] = { "keep", values = 1 } },

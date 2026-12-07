@@ -90,6 +90,11 @@ input) or "✓" (idle). Anything that finds a session by its title must match th
 to `~/.cache/code-session/state/<agent kitty window id>.json`, which the Alfred
 `cs` filter and `csx` read.
 
+In Rex the session is named for the repo, with a tab per checkout. The tab
+starts as the worktree's slug (or the branch) and the agent renames it after its
+task with `rex window rename <label>`; never rename the session. Rex tabs have
+no "Coding Session: " prefix.
+
 In Rex the hook writes `~/.cache/code-session/rex-state/<agent block uuid>.json`
 instead, and reports the state to Rex with the Program Status Protocol
 (OSC 7501): working, blocked (permission or question), done at the end of a

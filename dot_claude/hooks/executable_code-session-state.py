@@ -36,7 +36,8 @@
 #
 # Tab glyph: in a `cs` agent pane (CODING_SESSION_ROLE=agent) the tab title
 # gets a trailing state glyph — "Coding Session: foo ⏳". The prefix is kept
-# so csx and other title matchers still work. Set CODE_SESSION_TAB_GLYPH=0 to
+# so csx and other title matchers still work. (In Rex the tab carries the
+# agent's task name instead, read fresh each time, with no prefix.) Set CODE_SESSION_TAB_GLYPH=0 to
 # turn that off. In Rex it is off by default (Rex shows the Program Status on
 # the tab already); CODE_SESSION_TAB_GLYPH=1 turns it on there.
 #
@@ -218,14 +219,33 @@ def current_tab_title(wid):
     return None
 
 
+def rex_window_label():
+    r = rex_bin()
+    if not r:
+        return None
+    try:
+        out = subprocess.run(
+            [r, "window", "inspect", "--json"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return json.loads(out.stdout).get("label") if out.returncode == 0 else None
+    except Exception:
+        return None
+
+
 def base_title(term, st, wid, project_dir):
+    if term == "rex":
+        # The tab starts as the checkout's name and the agent renames it after
+        # its task (rex window rename), so it's read every time, never cached,
+        # and needs no prefix: csx finds Rex sessions by block ID.
+        t = GLYPH_SUFFIX_RE.sub("", rex_window_label() or "")
+        return t or os.environ.get("CODING_SESSION_TITLE", "") or os.path.basename(project_dir.rstrip("/")) or "?"
     if st.get("base_title"):
         return st["base_title"]
-    if term == "rex":
-        # code-session exports the title it gave the window.
-        t = os.environ.get("CODING_SESSION_TITLE", "")
-    else:
-        t = current_tab_title(wid)
+    t = current_tab_title(wid)
     if t:
         t = GLYPH_SUFFIX_RE.sub("", t)
     if not t or not t.startswith(TITLE_PREFIX):
@@ -419,7 +439,8 @@ def main():
         except Exception:
             pass
         if glyphs_on and prev.get("base_title"):
-            set_title(term, wid, prev["base_title"], None)
+            base = base_title(term, {}, wid, project_dir) if term == "rex" else prev["base_title"]
+            set_title(term, wid, base, None)
         if term == "rex":
             report_program_status("clear")
         return
@@ -521,6 +542,8 @@ def main():
         st["permission_mode"] = data["permission_mode"]
 
     if glyphs_on and (changed or event == "SessionStart" or not st.get("base_title")):
+        if term == "rex":
+            st.pop("base_title", None)
         st["base_title"] = base_title(term, st, wid, project_dir)
         set_title(term, wid, st["base_title"], state)
 

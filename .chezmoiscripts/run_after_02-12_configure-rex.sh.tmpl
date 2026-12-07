@@ -14,6 +14,9 @@
 #   2. `rex skill setup --agent claude`: the Rex skill plus the SessionStart
 #      hook that lets Rex resume Claude Code after a restart. The hook goes in
 #      ~/.claude/settings.json; modify_private_settings.json keeps it there.
+#      --session-naming=false: the hook would otherwise tell Claude to rename
+#      its Rex session after its task, and code-session names sessions for
+#      the repo, one session for all of a repo's worktrees.
 #   3. App settings that init.lua can't hold yet (its rex.set only covers
 #      resume rules today), listed in .rex.settings (.chezmoidata/rex.yaml):
 #      theme, font, toolbar layout, and notifications and sounds off
@@ -65,7 +68,7 @@ ln -sfn "$rex_bin" "$HOME/.local/bin/rex"
 
 # Never let this start a server of its own: Rex.app runs the Mac's server.
 export REX_AUTOSTART=0
-"$rex_bin" skill setup --agent claude \
+"$rex_bin" skill setup --agent claude --session-naming=false \
   || echo "rex: 'rex skill setup' failed; run it by hand, or Install Rex for Agents from the command palette" >&2
 
 # --- 3. App settings -------------------------------------------------------
