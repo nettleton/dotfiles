@@ -107,17 +107,16 @@ abbr diffk "kitty +kitten diff"
 abbr k kubectl
 
 abbr vpn secureclient
-abbr sshk "kitty +kitten ssh"
 {{ if .is_personal_machine -}}
-abbr wm "kitty +kitten ssh -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
-abbr wms "kitty +kitten ssh -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
+abbr wm "sshk -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
+abbr wms "sshk -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
 {{- end }}
 {{ if .is_work_machine -}}
-abbr wm "kitty +kitten ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO 'exec fish'"
-abbr wms "kitty +kitten ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO 'exec fish'"
+abbr wm "sshk -t -p 22 $WORK_USER@$WORK_MAC_STUDIO 'exec fish'"
+abbr wms "sshk -t -p 22 $WORK_USER@$WORK_MAC_STUDIO 'exec fish'"
 {{- end }}
 {{ if (or .is_personal_machine .is_work_machine) -}}
-abbr wml "kitty +kitten ssh -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec fish'"
+abbr wml "sshk -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec fish'"
 abbr wmv "open screens://$WORK_MAC_SCREENS_ALIAS"
 {{- end }}
 

@@ -4,6 +4,12 @@ function awslogin
   if set -ql _flag_remote
     awssaml eks login
   else
+    # With an agent lent from another Mac, op doesn't use this Mac's app
+    # (1password-lent-agent.fish) and asks for the password once per session.
+    if test "$OP_BIOMETRIC_UNLOCK_ENABLED" = false; and not op whoami >/dev/null 2>&1
+      set -l session (op signin); or return 1
+      eval $session
+    end
     op item get {{ .work.companyname }} --fields password --reveal | $HOME/sandbox/awssaml-go/awssaml --password-stdin --passcode (op item get {{ .work.companyname }} --otp) eks login
   end
 end

@@ -1,7 +1,12 @@
 #!/usr/bin/env fish
 
 function vim
-  set activeTabTitle (kitty @ --to unix:/tmp/kitty ls | jq -r '.[] | select(.is_active == true) | .tabs[] | select(.is_active == true) | .title')
+  # The scratch/notes tabs are kitty's; elsewhere (Rex) kitty's active tab says
+  # nothing about this terminal.
+  set activeTabTitle
+  if test -n "$KITTY_WINDOW_ID"
+    set activeTabTitle (kitty @ --to unix:/tmp/kitty ls | jq -r '.[] | select(.is_active == true) | .tabs[] | select(.is_active == true) | .title')
+  end
 
   set fullPathToFile "$PWD/$argv"
   if string match -rq '^/.*' (dirname "$argv")
