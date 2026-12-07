@@ -1,0 +1,8 @@
+# ripgrep reads this file in every directory above the one it searches, so
+# it applies to all projects under ~. Its rules beat gitignore rules,
+# including ~/.gitignore_global.
+#
+# MailMate exports (docs/emails/) stay out of git but in ripgrep's searches,
+# so Claude Code's Grep and Glob (which run ripgrep) find them. fd and git
+# don't read this file.
+!**/docs/emails/

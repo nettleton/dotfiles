@@ -146,5 +146,8 @@ All secrets are fetched from 1Password via `op read` or chezmoi's `onepasswordRe
 ### SSH Configuration (`private_dot_ssh/`)
 SSH config and keys are templated per-machine. The 1Password SSH agent is used for all hosts (`IdentityAgent` points to the 1Password agent socket). Config uses `{{ define "1password" }}` template to deduplicate agent settings.
 
+### Search (`dot_rgignore`)
+`~/.rgignore` un-ignores `**/docs/emails/` (MailMate exports, ignored by `~/.gitignore_global`) for ripgrep, which reads it from every parent directory and ranks it above gitignore rules. Claude Code's Grep/Glob run ripgrep, so they see those files in any project under `~`; git and fd don't read it.
+
 ### Managed Configs (`dot_config/`)
 Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, Rex, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.
