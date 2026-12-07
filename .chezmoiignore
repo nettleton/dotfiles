@@ -5,6 +5,10 @@ CLAUDE.md
 ROADMAP.md
 .luarc.json
 .config/swiftbar/openconnectstatus.2m.sh
+# Bytecode from tests importing source scripts; gitignored, but chezmoi
+# doesn't read .gitignore.
+**/__pycache__
+**/__pycache__/**
 {{- if not .is_personal_machine }}
 Library/LaunchAgents/io.nettleton.calendar.poller.plist
 {{- end }}
