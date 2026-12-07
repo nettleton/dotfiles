@@ -5,11 +5,20 @@
 {{- /* Lend this Mac's agent to the host you connect to: to the login shell
   (ForwardAgent) and, through rex-forward-agent started in the background, to
   the terminals in the host's Rex sessions, which ssh's forward never reaches.
+  Connections share one, so rex-forward-agent's own connection (and later ones)
+  ride on the first and 1Password approves once. ServerAlive lets a connection
+  to a host that went away (the laptop leaving home) die within a minute
+  instead of hanging the ones sharing it.
   Takes a dict: home (.chezmoi.homeDir) and label (the host's rex.host label). */}}
 {{- define "lend-agent" }}
   ForwardAgent yes
   PermitLocalCommand yes
   LocalCommand {{ .home }}/.local/bin/rex-forward-agent --background {{ .label }}
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
+  ServerAliveInterval 15
+  ServerAliveCountMax 3
 {{- end }}
 # When this terminal's agent has keys, it's one lent from another Mac (ssh -A,
 # or rex-forward-agent there for Rex terminals): use it instead of this Mac's
