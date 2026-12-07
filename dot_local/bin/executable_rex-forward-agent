@@ -1,36 +1,80 @@
 #!/bin/bash
-# Lend this Mac's 1Password SSH agent to every Rex session on HOST (default:
-# work-laptop) until interrupted, so ssh, git and commit signing in those
-# terminals prompt here instead of on HOST's screen. A `rex forward ssh-agent`
-# covers one session, so this starts one per session and checks for new
-# sessions every few seconds. Stopping it hands the terminals back to HOST's
-# own 1Password.
+# Lend this Mac's 1Password SSH agent to every Rex session on HOST (a label
+# from `rex hosts`), so ssh, git and commit signing in those terminals prompt
+# here instead of on HOST's screen. A `rex forward ssh-agent` covers one
+# session, so this starts one per session, then follows HOST's events and
+# starts one for each new session. It stops when HOST's event stream ends
+# (HOST went away or the connection dropped) or on Ctrl-C; HOST's terminals
+# then go back to HOST's own 1Password.
+#
+# --background returns at once and leaves one copy per HOST running, logging
+# to ~/.local/state/rex-forward-agent/HOST.log. ~/.ssh/config runs it that way
+# as the LocalCommand of a connection to HOST, so Rex.app connecting to HOST
+# starts it; later connections, including its own, find it running.
 set -u
 export REX_AUTOSTART=0
+background=
+[ "${1:-}" = --background ] && { background=1; shift; }
 host=${1:-work-laptop}
 agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
+state="$HOME/.local/state/rex-forward-agent"
+name=${host//\//_}
+# A symlink to the running copy's pid: ln -s is atomic, so two copies started
+# at once can't both take it.
+lock="$state/$name.pid"
+mkdir -p "$state"
+
+running() { kill -0 "$(readlink "$lock" 2>/dev/null)" 2>/dev/null; }
+
+if [ -n "$background" ]; then
+  running && exit 0
+  # Only Rex.app's own connection starts it. A shell in an ssh login or a Rex
+  # terminal may be using an agent lent from another Mac (wm's second hop, say),
+  # and lending this Mac's 1Password from there would send prompts here.
+  [ -n "${SSH_CONNECTION:-}${REX_BLOCK:-}" ] && exit 0
+  nohup "$0" "$host" </dev/null >>"$state/$name.log" 2>&1 &
+  exit 0
+fi
+
 [ -S "$agent" ] || { echo "rex-forward-agent: no 1Password agent at $agent" >&2; exit 1; }
+if ! ln -s $$ "$lock" 2>/dev/null; then
+  running && { echo "rex-forward-agent: already lending to $host (pid $(readlink "$lock"))"; exit 0; }
+  rm -f "$lock"
+  ln -s $$ "$lock" 2>/dev/null || exit 0
+fi
 
-# One pid file per session (bash 3.2 has no associative arrays).
-state=$(mktemp -d)
-mkdir "$state/pids"
-cleanup() {
-  for f in "$state"/pids/*; do [ -e "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
-  wait
-  rm -rf "$state"
+seen=
+# Every process this started: the forwards, and the event stream behind the
+# loop (bash 3.2 gives no pid for a process substitution).
+killtree() {
+  # The trap can run inside the loop's read, under its IFS=$'\t'.
+  local c IFS=$' \t\n'
+  for c in $(pgrep -P "$1" .); do killtree "$c"; kill "$c" 2>/dev/null; done
 }
-trap 'cleanup; exit 0' INT TERM
+cleanup() {
+  killtree $$
+  wait
+  [ "$(readlink "$lock")" = $$ ] && rm -f "$lock"
+  echo "$(date '+%F %T') stopped lending to $host"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
 
-echo "Lending 1Password's SSH agent to Rex sessions on $host. Ctrl-C to stop."
-while :; do
-  rex -S "$host" session ls --json 2>/dev/null |
-    jq -r '.sessions[] | [.session_id, .label] | @tsv' >"$state/sessions" || :
-  while IFS=$'\t' read -r sid label; do
-    f="$state/pids/${sid#session:}"
-    [ -e "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null && continue
-    rex -S "$host" forward ssh-agent -s "$sid" --agent "$agent" >/dev/null 2>&1 &
-    echo $! >"$f"
-    echo "forwarding to ${label:-$sid}"
-  done <"$state/sessions"
-  sleep 5
-done
+echo "$(date '+%F %T') lending 1Password's SSH agent to Rex sessions on $host"
+# Subscribe to events first, then list the sessions that already exist, so
+# none slips between the two; a session seen both ways is forwarded once.
+while IFS=$'\t' read -r sid label; do
+  case " $seen " in *" $sid "*) continue ;; esac
+  seen="$seen $sid"
+  rex -S "$host" forward ssh-agent -s "$sid" --agent "$agent" >/dev/null 2>&1 &
+  echo "$(date '+%F %T') forwarding to ${label:-$sid}"
+done < <(
+  {
+    rex -S "$host" events --all --json 2>/dev/null &
+    sleep 2
+    rex -S "$host" session ls --json 2>/dev/null |
+      jq -c '.sessions[] | {type: "session_created", payload: {session: .}}'
+    wait
+  } | jq --unbuffered -rR 'fromjson? | select(.type == "session_created")
+      | .payload.session | [.session_id, .label] | @tsv'
+)

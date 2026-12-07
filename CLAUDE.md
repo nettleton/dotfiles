@@ -149,6 +149,13 @@ All secrets are fetched from 1Password via `op read` or chezmoi's `onepasswordRe
 ### SSH Configuration (`private_dot_ssh/`)
 SSH config and keys are templated per-machine. The 1Password SSH agent is used for all hosts (`IdentityAgent` points to the 1Password agent socket). Config uses `{{ define "1password" }}` template to deduplicate agent settings.
 
+**1Password prompts where you are.** Over ssh or in a Rex terminal served by another Mac, 1Password's approval dialog would appear on a screen nobody is at. So when a terminal's agent has keys (`ssh-add -l` succeeds), it was lent from the Mac you're at, and everything uses it instead of this Mac's 1Password. The check runs at use time, since a Rex shell outlives a forward:
+- ssh: `Match exec "ssh-add -l ..."` → `IdentityAgent SSH_AUTH_SOCK`, ahead of every host block (the first value obtained wins)
+- Commit signing: `gpg.ssh.program` is `~/.local/bin/git-ssh-sign` (in each `*_config/dot_gitconfig.tmpl`), which signs with `ssh-keygen` through a lent agent and otherwise runs `op-ssh-sign`
+- op CLI: `conf.d/1password-lent-agent.fish` sets `OP_BIOMETRIC_UNLOCK_ENABLED=false` before each command while an agent is lent, so `eval (op signin)` asks for the password in the terminal
+
+Lending is the `lend-agent` template (`ForwardAgent` plus a `LocalCommand`) on the hosts you connect to: the work laptop and Studio from the personal machine, and the Studio from the work laptop. `ForwardAgent` reaches only the ssh login shell. Rex terminals are children of the remote Rex server, so the `LocalCommand` runs `~/.local/bin/rex-forward-agent --background <rex.host label>`. That keeps one copy per host running: it runs `rex forward ssh-agent` for every session on the host, follows the host's events to cover new sessions, and stops when the connection drops (log: `~/.local/state/rex-forward-agent/<label>.log`). It does nothing when started from an ssh login or a Rex terminal (`SSH_CONNECTION`/`REX_BLOCK`), so `wm`'s second hop doesn't lend the laptop's 1Password. Rex's `client.setting.remote_hosts.ssh.agent` settings only choose the agent used to log in, and `rex.on` isn't available in `init.lua`, hence the ssh trigger. Not yet confirmed: that Rex.app's ssh runs `LocalCommand`.
+
 ### Search (`dot_rgignore`)
 `~/.rgignore` un-ignores `**/docs/emails/` (MailMate exports, ignored by `~/.gitignore_global`) for ripgrep, which reads it from every parent directory and ranks it above gitignore rules. Claude Code's Grep/Glob run ripgrep, so they see those files in any project under `~`; git and fd don't read it.
 

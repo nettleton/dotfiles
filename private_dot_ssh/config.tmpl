@@ -2,6 +2,15 @@
   IdentitiesOnly yes
   IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 {{- end }}
+{{- /* Lend this Mac's agent to the host you connect to: to the login shell
+  (ForwardAgent) and, through rex-forward-agent started in the background, to
+  the terminals in the host's Rex sessions, which ssh's forward never reaches.
+  Takes a dict: home (.chezmoi.homeDir) and label (the host's rex.host label). */}}
+{{- define "lend-agent" }}
+  ForwardAgent yes
+  PermitLocalCommand yes
+  LocalCommand {{ .home }}/.local/bin/rex-forward-agent --background {{ .label }}
+{{- end }}
 # When this terminal's agent has keys, it's one lent from another Mac (ssh -A,
 # or rex-forward-agent there for Rex terminals): use it instead of this Mac's
 # 1Password, whose approval dialog would appear on a screen nobody is at. The
@@ -37,6 +46,9 @@ Host {{ .work.hostnames.mac_studio }}
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_mac_studio.pub
   {{- template "1password" }}
+  {{- if .is_laptop }}
+  {{- template "lend-agent" (dict "home" .chezmoi.homeDir "label" "work-studio") }}
+  {{- end }}
 {{ end }}
 {{ if .is_wife_machine }}
 Host starship.local
@@ -50,22 +62,22 @@ Host nessie.local
   IdentityFile ~/.ssh/nessie.pub
   {{- template "1password" }}
 Host {{ onepasswordRead .op.urls.wl_home_ip }}
-  ForwardAgent yes
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
+  {{- template "lend-agent" (dict "home" .chezmoi.homeDir "label" "work-laptop") }}
 Host {{ onepasswordRead .op.urls.wl_home_wifi }}
-  ForwardAgent yes
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
+  {{- template "lend-agent" (dict "home" .chezmoi.homeDir "label" "work-laptop") }}
 # The work Mac Studio is only reachable from inside the work network, so hop
 # through the work laptop (what the `wm` abbr does by hand). Lets plain ssh,
 # scp and Rex's ssh:// hosts reach it directly from here.
 Host {{ .work.hostnames.mac_studio }}
   User {{ .work.user }}
   ProxyJump {{ .work.user }}@{{ onepasswordRead .op.urls.wl_home_ip | trim }}
-  ForwardAgent yes
   IdentityFile ~/.ssh/work_mac_studio.pub
   {{- template "1password" }}
+  {{- template "lend-agent" (dict "home" .chezmoi.homeDir "label" "work-studio") }}
 {{ end }}
