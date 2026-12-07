@@ -2,6 +2,12 @@
   IdentitiesOnly yes
   IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 {{- end }}
+# When this terminal's agent has keys, it's one lent from another Mac (ssh -A,
+# or rex-forward-agent there for Rex terminals): use it instead of this Mac's
+# 1Password, whose approval dialog would appear on a screen nobody is at. The
+# first value obtained wins, so this overrides IdentityAgent in the blocks below.
+Match exec "ssh-add -l >/dev/null 2>&1"
+  IdentityAgent SSH_AUTH_SOCK
 Host github.com
   User nettleton
   IdentityFile ~/.ssh/github_com.pub
@@ -44,10 +50,12 @@ Host nessie.local
   IdentityFile ~/.ssh/nessie.pub
   {{- template "1password" }}
 Host {{ onepasswordRead .op.urls.wl_home_ip }}
+  ForwardAgent yes
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
 Host {{ onepasswordRead .op.urls.wl_home_wifi }}
+  ForwardAgent yes
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
@@ -57,6 +65,7 @@ Host {{ onepasswordRead .op.urls.wl_home_wifi }}
 Host {{ .work.hostnames.mac_studio }}
   User {{ .work.user }}
   ProxyJump {{ .work.user }}@{{ onepasswordRead .op.urls.wl_home_ip | trim }}
+  ForwardAgent yes
   IdentityFile ~/.ssh/work_mac_studio.pub
   {{- template "1password" }}
 {{ end }}

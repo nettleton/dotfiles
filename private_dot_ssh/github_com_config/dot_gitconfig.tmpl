@@ -7,7 +7,7 @@
   format = ssh
 
 [gpg "ssh"]
-  program = "/Applications/1Password.app/Contents/MacOS/op-ssh-sign"
+  program = "{{ .chezmoi.homeDir }}/.local/bin/git-ssh-sign"
 
 [commit]
   gpgsign = true

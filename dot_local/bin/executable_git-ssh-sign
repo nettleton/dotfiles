@@ -1,0 +1,9 @@
+#!/bin/sh
+# gpg.ssh.program for commit signing. When this terminal's agent has keys,
+# it's one lent from another Mac (ssh -A, or rex-forward-agent there for Rex
+# terminals): sign through it, so the approval appears where you are.
+# Otherwise use 1Password's signer, which talks to this Mac's app.
+if ssh-add -l >/dev/null 2>&1; then
+  exec ssh-keygen "$@"
+fi
+exec /Applications/1Password.app/Contents/MacOS/op-ssh-sign "$@"
