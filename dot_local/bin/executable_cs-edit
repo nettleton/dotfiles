@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""EDITOR for a coding session's agent and terminal panes.
+
+Opens the files in a new tab of the session's nvim ($CODING_SESSION_NVIM_SOCK),
+moves focus to the nvim pane, waits until the tab is closed (:wq, :q), then
+gives focus back. git commit, rebase -i, fish's alt+e, Claude Code's ctrl+g,
+gh and chezmoi edit all work this way. The nvim side is nvim/lua/cs_edit.lua.
+
+code-session.fish and config.fish set EDITOR, VISUAL and GIT_EDITOR to this
+in session panes only. It falls back to a plain nvim in this pane when the
+session's nvim isn't reachable, or when given options (+N, -R, ...).
+
+Without a terminal (a command Claude runs itself, say) it fails at once
+rather than wait on a tab nobody knows about, so git aborts and the caller
+can pass the text on the command line instead.
+"""
+import os
+import subprocess
+import sys
+import time
+
+sock = os.environ.get("CODING_SESSION_NVIM_SOCK", "")
+args = sys.argv[1:]
+
+
+def plain_nvim():
+    os.execvp("nvim", ["nvim", *args])
+
+
+def remote_expr(expr):
+    try:
+        out = subprocess.run(
+            ["nvim", "--server", sock, "--remote-expr", expr],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def vim_str(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+def quiet(*cmd):
+    env = dict(os.environ, REX_AUTOSTART="0")
+    try:
+        subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=2, env=env)
+    except Exception:
+        pass
+
+
+def rex_nvim_block():
+    """The nvim pane's block. The terminal pane is built before the session's
+    registry file exists, so it may have to read it from there."""
+    block = os.environ.get("CODING_SESSION_NVIM_REX_BLOCK")
+    if block:
+        return block
+    agent = os.environ.get("CODING_SESSION_AGENT_REX_BLOCK", "")
+    reg = os.path.expanduser("~/.cache/code-session/rex/"
+                             + agent.removeprefix("block:") + ".fish")
+    try:
+        for line in open(reg):
+            parts = line.split()
+            if parts[:3] == ["set", "-gx", "CODING_SESSION_NVIM_REX_BLOCK"] and len(parts) > 3:
+                return parts[3].strip("'")
+    except OSError:
+        pass
+    return None
+
+
+def focus(to_nvim):
+    """Best effort: move focus to the nvim pane, or back to this one."""
+    if os.environ.get("REX_BLOCK"):
+        block = rex_nvim_block() if to_nvim else os.environ["REX_BLOCK"]
+        if block:
+            quiet("rex", "block", "focus", block)
+    elif os.environ.get("KITTY_WINDOW_ID"):
+        wid = (os.environ.get("CODING_SESSION_NVIM_KITTY_WINDOW_ID") if to_nvim
+               else os.environ["KITTY_WINDOW_ID"])
+        if wid:
+            quiet("kitty", "@", "focus-window", "--match", "id:" + wid)
+
+
+if not sys.stdin.isatty():
+    sys.exit("cs-edit: no terminal to wait in, so not opening an editor "
+             "(pass the text on the command line: git commit -m, "
+             "GIT_EDITOR=true git rebase --continue, ...)")
+
+if not args or not sock or not os.path.exists(sock) or any(a.startswith(("-", "+")) for a in args):
+    plain_nvim()
+
+paths = [os.path.abspath(a) for a in args]
+bufs = remote_expr("luaeval(\"require'cs_edit'.open(_A)\", [%s])"
+                   % ", ".join(vim_str(p) for p in paths))
+if not bufs:
+    plain_nvim()
+
+focus(True)
+names = ", ".join(os.path.basename(p) for p in paths)
+print(f"cs-edit: editing {names} in the session's nvim; close its tab when done",
+      file=sys.stderr)
+failures = 0
+try:
+    while True:
+        time.sleep(0.3)
+        n = remote_expr("luaeval(\"require'cs_edit'.pending(_A)\", [%s])" % bufs)
+        # No answer three times running: nvim went away mid-edit, and the
+        # file is whatever it saved.
+        failures = failures + 1 if n is None else 0
+        if n == "0" or failures >= 3:
+            break
+except KeyboardInterrupt:
+    sys.exit(130)
+focus(False)

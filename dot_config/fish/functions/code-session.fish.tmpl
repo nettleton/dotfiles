@@ -337,6 +337,14 @@ function __cs_build_layout --argument-names dir --description "Build the splits 
     end
 end
 
+function __cs_set_editor --description "Edit in the session's nvim from this pane (see cs-edit)"
+    # config.fish does the same for the terminal pane, and for every pane
+    # after a Rex server restart.
+    set -gx EDITOR cs-edit
+    set -gx VISUAL cs-edit
+    set -gx GIT_EDITOR cs-edit
+end
+
 function __cs_build_layout_rex --argument-names dir --description "Build the splits layout in this Rex window and run the agent"
     set -l agent $argv[2..]
     set -l me $REX_BLOCK
@@ -395,6 +403,7 @@ function __cs_build_layout_rex --argument-names dir --description "Build the spl
     source "$reg/$uuid.fish"
     set -gx CODING_SESSION_ROLE agent
     set -gx TEAMCITY_RO 1
+    __cs_set_editor
 
     # Run the agent as a child so the shell remains when it exits
     cd "$dir"
@@ -440,7 +449,7 @@ for osw in data:
     set -l nvim_window_id (kitty @ launch --match window_id:$my_window_id --next-to id:$my_window_id --location=vsplit --keep-focus --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=nvim --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id fish -l -i -C "nvim --listen $nvim_sock")
 
     # Launch terminal (below nvim): hsplit the nvim window
-    set -l terminal_window_id (kitty @ launch --match window_id:$my_window_id --next-to id:$nvim_window_id --location=hsplit --keep-focus --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=terminal --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id)
+    set -l terminal_window_id (kitty @ launch --match window_id:$my_window_id --next-to id:$nvim_window_id --location=hsplit --keep-focus --cwd="$dir" --env TEAMCITY_RO=1 --env CODING_SESSION_ROLE=terminal --env CODING_SESSION_AGENT_KITTY_WINDOW_ID=$my_window_id --env CODING_SESSION_NVIM_SOCK=$nvim_sock --env CODING_SESSION_NVIM_KITTY_WINDOW_ID=$nvim_window_id)
 
     # Leave the agent pane active in this tab. In a background tab the newest
     # split ends up active, and focus-window would also switch to the tab, so
@@ -457,7 +466,9 @@ for osw in data:
     set -gx CODING_SESSION_TERMINAL_KITTY_WINDOW_ID "$terminal_window_id"
     set -gx CODING_SESSION_ROLE agent
     set -gx CODING_SESSION_AGENT_KITTY_WINDOW_ID "$my_window_id"
+    set -gx CODING_SESSION_NVIM_KITTY_WINDOW_ID "$nvim_window_id"
     set -gx TEAMCITY_RO 1
+    __cs_set_editor
 
     # Run the agent as a child so the shell remains when it exits
     cd "$dir"

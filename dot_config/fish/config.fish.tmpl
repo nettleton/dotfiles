@@ -36,6 +36,14 @@ set -x MW_ARCH "maca64"
 {{- end }}
 
 set -gx EDITOR "nvim"
+# In a coding session's agent and terminal panes, edit in the session's nvim
+# (cs-edit opens a tab there and waits). code-session sets these itself in
+# the agent pane, which gets its variables after this runs.
+if set -q CODING_SESSION_NVIM_SOCK; and test "$CODING_SESSION_ROLE" != nvim
+    set -gx EDITOR cs-edit
+    set -gx VISUAL cs-edit
+    set -gx GIT_EDITOR cs-edit # beats core.editor in ~/.gitconfig
+end
 
 set -gx ALTERNATE_EDITOR "/usr/bin/vim"
 

@@ -42,6 +42,17 @@ is set in Rex, `$KITTY_WINDOW_ID` in kitty.
 | `CODING_SESSION_TERMINAL_KITTY_WINDOW_ID` | kitty window ID (integer) | kitty only: target for `kitty @ send-text` |
 | `CODING_SESSION_TERMINAL_REX_BLOCK` | Rex block ID (`block:…`) | Rex only: target for `rex block send -b` |
 | `CODING_SESSION_AGENT_REX_BLOCK`, `CODING_SESSION_NVIM_REX_BLOCK` | Rex block IDs | Rex only: the agent and nvim panes |
+| `CODING_SESSION_NVIM_KITTY_WINDOW_ID` | kitty window ID | kitty only: the nvim pane |
+| `EDITOR`, `VISUAL`, `GIT_EDITOR` | `cs-edit` | edit in the session's nvim (see below) |
+
+## Editor
+
+In the agent and terminal panes the editor is `cs-edit`: it opens the file in
+a new tab of the session's nvim, focuses the nvim pane, and waits until the tab
+is closed. Commands you run with the Bash tool have no terminal, so `cs-edit`
+refuses and the command fails. Never leave an editor to open: use
+`git commit -m`/`-F`, `GIT_EDITOR=true git rebase --continue`,
+`GIT_SEQUENCE_EDITOR=…` for `rebase -i`, and so on.
 
 Check if you're in a coding session:
 
