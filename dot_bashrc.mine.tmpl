@@ -19,9 +19,10 @@ export GOPATH="$HOME/sandbox/go"
 export GOBIN="$GOPATH/bin"
 export GOROOT=$(go env GOROOT)
 {{ if .is_work_machine -}}
-export GOPROXY=http://iat-go-proxy-prod-01.{{ .work.domain }}:7000/go-proxy
+export GOPROXY=https://golang.{{ .work.domain }}/go-proxy
 export GOPRIVATE='*.{{ .work.domain }},golang.dhcp'
-export GONOPROXY='*.{{ .work.domain }}'
+export GONOPROXY='github.{{ .work.domain }}'  # go-proxy 404s on nested-module @v/list
+export GONOSUMDB='*.{{ .work.domain }}'
 export MW_USE_LOCAL_GO=true
 export MW_USE_LOCAL_GOLANGCI_LINT=true
 export GOLANGCILINTLOCATION=$(dirname $(which golangci-lint))

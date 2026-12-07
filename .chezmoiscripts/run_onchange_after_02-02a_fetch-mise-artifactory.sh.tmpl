@@ -1,0 +1,65 @@
+{{- if and (eq .chezmoi.os "darwin") .is_work_machine -}}
+#!/bin/bash
+# Fetch the work mise config (Artifactory mirrors) for community mise, in place of
+# the vendor .pkg that would install it as /etc/mise/config.toml. Writes:
+#   ~/.config/mise/conf.d/artifactory.toml   (settings; ../config.toml overrides it)
+#   ~/.config/mise/artifactory.netrc         (anonymous Artifactory login, 0600)
+#
+# A script rather than templates so renders stay hermetic (tests render scripts but
+# never execute them) and so the network is only touched when the pin changes:
+# run_onchange re-runs when the values below (from .chezmoidata/artifactory-mise.yaml)
+# change. Ordered before 02-03_configure-mise so `mise install` sees the mirrors.
+#
+# Fetch is `git archive --remote` over SSH, since GitLab serves archives by ref name
+# only. Refs can move, so each file must match its pinned sha256 or nothing is written.
+# Exits nonzero on failure so this run is NOT recorded and retries on the next apply.
+# Must NOT call `chezmoi`.
+set -euo pipefail
+
+remote='git@gitlab.{{ .work.domain }}:{{ .artifactorymise.repo }}'
+ref='{{ .artifactorymise.ref }}'
+want_config='{{ index .artifactorymise.sha256 "config/macos.toml" }}'
+want_netrc='{{ index .artifactorymise.sha256 "config/.netrc-file" }}'
+
+dir="$HOME/.config/mise"
+netrc="$dir/artifactory.netrc"
+
+tmp="$(mktemp -d -t mise-artifactory.XXXXXX)"
+trap 'rm -rf "$tmp"' EXIT
+
+if ! git archive --remote="$remote" "$ref" config/macos.toml config/.netrc-file | tar -xf - -C "$tmp"; then
+  echo "mise-artifactory: fetch of $ref failed (offline? SSH key?); will retry on next apply" >&2
+  exit 1
+fi
+
+check() { # <file> <want>
+  local got
+  got="$(shasum -a 256 "$1" | cut -d' ' -f1)"
+  if [ "$got" != "$2" ]; then
+    echo "mise-artifactory: ${1#"$tmp"/} at $ref has sha256 $got, pinned $2." >&2
+    echo "  Upstream changed; review it before updating .chezmoidata/artifactory-mise.yaml. Nothing written." >&2
+    exit 1
+  fi
+}
+check "$tmp/config/macos.toml" "$want_config"
+check "$tmp/config/.netrc-file" "$want_netrc"
+
+mkdir -p "$dir/conf.d"
+
+install -m 600 "$tmp/config/.netrc-file" "$netrc.new"
+mv -f "$netrc.new" "$netrc"
+
+{
+  echo "# Written by chezmoi script 02-02a from mw-mise config/macos.toml @ $ref."
+  echo "# Do not edit; override in ../config.toml."
+  sed "s#/etc/mise/\\.netrc-file#$netrc#" "$tmp/config/macos.toml"
+} >"$dir/conf.d/artifactory.toml.new"
+grep -q "netrc_file = \"$netrc\"" "$dir/conf.d/artifactory.toml.new" || {
+  echo "mise-artifactory: netrc_file rewrite did not apply; upstream format changed?" >&2
+  rm -f "$dir/conf.d/artifactory.toml.new"
+  exit 1
+}
+mv -f "$dir/conf.d/artifactory.toml.new" "$dir/conf.d/artifactory.toml"
+
+echo "mise-artifactory: installed config from $ref"
+{{ end -}}

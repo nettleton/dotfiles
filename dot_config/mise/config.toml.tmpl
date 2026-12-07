@@ -7,29 +7,22 @@ pipx = "latest"
 "npm:neovim" = "latest"
 "npm:npm" = "latest"
 {{- if .is_work_machine }}
-{{- $mirror := printf "artifactory.%s/artifactory/mw-mise-int-dev-local" .work.domain }}
+# Artifactory mirror settings come from conf.d/artifactory.toml (the work mw-mise
+# config). Do NOT add [settings.url_replacements] here: mise doesn't merge tables
+# across files, so this file's table would replace that one wholesale.
 
-[settings]
-disable_backends = ["asdf"]
-use_versions_host = true
-use_versions_host_track = false
-python = { compile = false }
-java = { shorthand_vendor = "corretto" }
-
-# Route tool downloads through the internal Artifactory mirror.
-[settings.url_replacements]
-"nodejs.org/dist"                                                = "{{ $mirror }}/node"
-"github.com/astral-sh/python-build-standalone/releases/download" = "{{ $mirror }}/python"
-"corretto.aws/downloads/resources"                               = "{{ $mirror }}/java"
-"mise-java.jdx.dev"                                              = "{{ $mirror }}/tools"
-"get.helm.sh"                                                    = "{{ $mirror }}/helm"
-"dl.google.com"                                                  = "{{ $mirror }}"
-"mise-versions.jdx.dev"                                          = "{{ $mirror }}"
+# The work config skips Go toolchain checksums; the Artifactory Go mirror serves
+# the .sha256 files, so keep verification on.
+[settings.go]
+skip_checksum = false
 
 [env]
-GOPROXY = "http://iat-go-proxy-prod-01.{{ .work.domain }}:7000/go-proxy"
+GOPROXY = "https://golang.{{ .work.domain }}/go-proxy"
 GOPRIVATE = "*.{{ .work.domain }},golang.dhcp"
-GONOPROXY = "*.{{ .work.domain }}"
+# The go-proxy 404s on @v/list for nested modules (repo/cmd/x), which `go install`
+# needs even at an exact version, so internal GitHub is fetched directly via git.
+GONOPROXY = "github.{{ .work.domain }}"
+GONOSUMDB = "*.{{ .work.domain }}"
 GOTOOLCHAIN = "local"
 {{- end }}
 

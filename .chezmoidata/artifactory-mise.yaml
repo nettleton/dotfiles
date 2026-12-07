@@ -1,0 +1,16 @@
+# Work mise config (Artifactory mirrors), used with community mise instead of
+# the vendor .pkg. Script .chezmoiscripts/run_onchange_after_02-02a_fetch-mise-artifactory
+# fetches files from the GitLab repo over SSH (git archive --remote) when this pin
+# changes, so no local clone is needed on any machine.
+#
+# GitLab serves archives by ref name only, not by commit sha, and tags can move. So
+# each file is also pinned by sha256: the script writes nothing if content differs.
+# Upstream changes can redirect every tool download; review before bumping:
+#   git clone git@gitlab.<domain>:<repo> && git -C mw-mise diff <old-ref> <new-ref> -- config
+#   git -C mw-mise show <new-ref>:config/macos.toml | shasum -a 256
+artifactorymise:
+  repo: dev/internal/framework/mise/mw-mise.git  # on gitlab.<work.domain>
+  ref: 2026.11.1-1                               # tag of c119944e794e
+  sha256:
+    config/macos.toml: 1c470a9312a632d39109829f640b7759d80a8bcb91f67e4beccdaaed3b0b26d1
+    config/.netrc-file: f8cb5f3a877271a16d2f2600d39bf09f7311cf32f9cf941e502f665890968900
