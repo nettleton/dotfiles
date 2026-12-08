@@ -1,0 +1,27 @@
+{{- if (and (eq .chezmoi.os "darwin") (not .is_wife_machine) (not .is_child_machine)) -}}
+#!/bin/bash
+# (Re)load the io.nettleton.rex-forward-agent LaunchAgent, which runs
+# `rex-forward-agent --local`: when this Mac's Rex.app takes a session back from
+# another Mac, it closes that Mac's forwarded agent so the session's terminals
+# prompt on this Mac's 1Password again. Re-runs when the plist or the script
+# changes (both hashes below).
+#
+# plist fingerprint: {{ include "private_Library/LaunchAgents/io.nettleton.rex-forward-agent.plist.tmpl" | sha256sum }}
+# script fingerprint: {{ include "dot_local/bin/executable_rex-forward-agent" | sha256sum }}
+set -uo pipefail
+
+label="io.nettleton.rex-forward-agent"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+uid="$(id -u)"
+
+if [ ! -f "$plist" ]; then
+  echo "rex-forward-agent: $plist not present — skipping"
+  exit 0
+fi
+# launchd opens the log before the script can make its directory.
+mkdir -p "$HOME/.local/state/rex-forward-agent"
+
+launchctl bootout "gui/$uid/$label" 2>/dev/null || true
+launchctl bootstrap "gui/$uid" "$plist"
+echo "rex-forward-agent: (re)loaded, log: ~/.local/state/rex-forward-agent/local.log"
+{{- end -}}

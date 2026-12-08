@@ -1,80 +1,224 @@
-#!/bin/bash
-# Lend this Mac's 1Password SSH agent to every Rex session on HOST (a label
-# from `rex hosts`), so ssh, git and commit signing in those terminals prompt
-# here instead of on HOST's screen. A `rex forward ssh-agent` covers one
-# session, so this starts one per session, then follows HOST's events and
-# starts one for each new session. It stops when HOST's event stream ends
-# (HOST went away or the connection dropped) or on Ctrl-C; HOST's terminals
-# then go back to HOST's own 1Password.
+#!/bin/zsh
+# Send 1Password's SSH prompts to the Mac you're typing on.
+#
+# A Rex session has one forwarded SSH agent at a time (the newest
+# `rex forward ssh-agent` wins), and Rex hands a session's panes to one client
+# at a time: the Rex.app you last used, reported as block_owner_changed. This
+# follows that owner, so ssh, git and commit signing in the session's terminals
+# prompt on whichever Mac is using it:
+#
+#   rex-forward-agent HOST     lend: watch HOST (a label from `rex hosts`) and,
+#                              whenever this Mac's Rex.app takes one of HOST's
+#                              sessions, forward this Mac's 1Password agent to it.
+#   rex-forward-agent --local  reclaim: watch this Mac's own Rex server and,
+#                              whenever this Mac's Rex.app takes a session back,
+#                              close the agent another Mac forwarded to it, so its
+#                              terminals use this Mac's 1Password again.
+#
+# Both are needed for a one-way connection: when the laptop views a Studio
+# session and you then go back to the Studio, only the Studio knows, so the
+# Studio's own --local closes the laptop's forward. Lend stops when HOST's
+# event stream ends (HOST went away); HOST's terminals then fall back to HOST's
+# agent. --local runs for good (a LaunchAgent) and reconnects when the server
+# restarts.
 #
 # --background returns at once and leaves one copy per HOST running, logging
 # to ~/.local/state/rex-forward-agent/HOST.log. ~/.ssh/config runs it that way
 # as the LocalCommand of a connection to HOST, so Rex.app connecting to HOST
 # starts it; later connections, including its own, find it running.
-set -u
 export REX_AUTOSTART=0
-background=
-[ "${1:-}" = --background ] && { background=1; shift; }
-host=${1:-work-laptop}
 agent="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"
 state="$HOME/.local/state/rex-forward-agent"
-name=${host//\//_}
+
+background=
+[[ ${1-} == --background ]] && { background=1; shift }
+target=${1:-work-laptop}
+if [[ $target == --local ]]; then
+  mode=reclaim host= name=local
+else
+  mode=lend host=$target name=${target//\//_}
+fi
 # A symlink to the running copy's pid: ln -s is atomic, so two copies started
 # at once can't both take it.
-lock="$state/$name.pid"
-mkdir -p "$state"
+lock=$state/$name.pid
+mkdir -p $state
 
-running() { kill -0 "$(readlink "$lock" 2>/dev/null)" 2>/dev/null; }
+log() { print -r -- "$(date '+%F %T') $*" }
+# rex, pointed at HOST (lend) or this Mac's server (reclaim).
+rx() { [[ -n $host ]] && set -- -S $host "$@"; rex "$@" }
+running() { kill -0 "$(readlink $lock 2>/dev/null)" 2>/dev/null }
 
-if [ -n "$background" ]; then
+if [[ -n $background ]]; then
   running && exit 0
   # Only Rex.app's own connection starts it. A shell in an ssh login or a Rex
   # terminal may be using an agent lent from another Mac (wm's second hop, say),
   # and lending this Mac's 1Password from there would send prompts here.
-  [ -n "${SSH_CONNECTION:-}${REX_BLOCK:-}" ] && exit 0
-  nohup "$0" "$host" </dev/null >>"$state/$name.log" 2>&1 &
+  [[ -n ${SSH_CONNECTION-}${REX_BLOCK-} ]] && exit 0
+  nohup $0 $target </dev/null >>$state/$name.log 2>&1 &!
   exit 0
 fi
 
-[ -S "$agent" ] || { echo "rex-forward-agent: no 1Password agent at $agent" >&2; exit 1; }
-if ! ln -s $$ "$lock" 2>/dev/null; then
-  running && { echo "rex-forward-agent: already lending to $host (pid $(readlink "$lock"))"; exit 0; }
-  rm -f "$lock"
-  ln -s $$ "$lock" 2>/dev/null || exit 0
+if ! ln -s $$ $lock 2>/dev/null; then
+  running && { print "rex-forward-agent: already running for $target (pid $(readlink $lock))"; exit 0 }
+  rm -f $lock
+  ln -s $$ $lock 2>/dev/null || exit 0
 fi
 
-seen=
 # Every process this started: the forwards, and the event stream behind the
-# loop (bash 3.2 gives no pid for a process substitution).
+# loop.
 killtree() {
-  # The trap can run inside the loop's read, under its IFS=$'\t'.
-  local c IFS=$' \t\n'
-  for c in $(pgrep -P "$1" .); do killtree "$c"; kill "$c" 2>/dev/null; done
+  local c
+  for c in $(pgrep -P $1); do killtree $c; kill $c 2>/dev/null; done
 }
 cleanup() {
   killtree $$
-  wait
-  [ "$(readlink "$lock")" = $$ ] && rm -f "$lock"
-  echo "$(date '+%F %T') stopped lending to $host"
+  [[ $(readlink $lock 2>/dev/null) == $$ ]] && rm -f $lock
+  log "stopped ($mode${host:+ $host})"
 }
 trap cleanup EXIT
-trap 'exit 0' INT TERM
+trap 'exit 0' INT TERM HUP
 
-echo "$(date '+%F %T') lending 1Password's SSH agent to Rex sessions on $host"
-# Subscribe to events first, then list the sessions that already exist, so
-# none slips between the two; a session seen both ways is forwarded once.
-while IFS=$'\t' read -r sid label; do
-  case " $seen " in *" $sid "*) continue ;; esac
-  seen="$seen $sid"
-  rex -S "$host" forward ssh-agent -s "$sid" --agent "$agent" >/dev/null 2>&1 &
-  echo "$(date '+%F %T') forwarding to ${label:-$sid}"
-done < <(
-  {
-    rex -S "$host" events --all --json 2>/dev/null &
-    sleep 2
-    rex -S "$host" session ls --json 2>/dev/null |
-      jq -c '.sessions[] | {type: "session_created", payload: {session: .}}'
-    wait
-  } | jq --unbuffered -rR 'fromjson? | select(.type == "session_created")
-      | .payload.session | [.session_id, .label] | @tsv'
-)
+# One line per client: id|kind|label|peer pid.
+clients_jq='.clients[]? | [.client_id, .info.kind, .info.label, .principal.pid] | map(. // "" | tostring) | join("|")'
+# The events this follows, as kind|fields: joined|id|kind|label|pid, left|id,
+# removed|session, owner|session|client. size_changed carries the owner too,
+# which covers a change made before we listened.
+events_jq='fromjson? |
+  if .type == "client_joined" then
+    .payload.client | ["joined", .client_id, .info.kind, .info.label, .principal.pid]
+  elif .type == "client_left" then ["left", .payload.client_id]
+  elif .type == "session_removed" then ["removed", .payload.session_id]
+  elif .type == "session_event" then
+    .payload.session_id as $s | .payload.event |
+    if .type == "block_owner_changed" then ["owner", $s, .payload.owner]
+    elif .type == "block_event" and .payload.name == "size_changed" then ["owner", $s, .payload.payload.owner]
+    else empty end
+  else empty end | map(. // "" | tostring) | join("|")'
+# The owner of a session's focused pane, else of any pane.
+owner_jq='([.. | objects | select(.block_id and .owner) | {key: .block_id, value: .owner}] | from_entries) as $o
+  | .active_window_id as $aw
+  | ([.windows[]? | select(.window_id == $aw)][0].focused_block_id // "") as $f
+  | $o[$f] // ([$o[]] | first) // empty'
+
+typeset -A clients owner forwards is_mine
+
+remember() { clients[$1]="$2|$3|$4"; unset "is_mine[$1]" }
+refresh_clients() {
+  local id kind label pid
+  rx client ls --json 2>/dev/null | jq -r $clients_jq |
+    while IFS='|' read -r id kind label pid; do remember "$id" "$kind" "$label" "$pid"; done
+}
+
+# A Rex.app running on this Mac: its connection's peer is the app itself.
+# (Another Mac's Rex.app reaches this server through ssh, so its peer is
+# sshd-session, not Rex.app.)
+local_app() { [[ -n $1 && $(ps -o comm= -p $1 2>/dev/null) == */Rex.app/Contents/MacOS/Rex ]] }
+
+# This Mac's Rex.app label, as other servers see it.
+my_label() {
+  local id kind label pid
+  rex client ls --json 2>/dev/null | jq -r $clients_jq |
+    while IFS='|' read -r id kind label pid; do
+      [[ $kind == app && -n $label ]] && local_app "$pid" && { print -r -- $label; return }
+    done
+  scutil --get LocalHostName 2>/dev/null
+}
+
+# Whether client $1 is this Mac's Rex.app.
+mine() {
+  local id=$1 kind label pid m=0
+  if [[ -z ${is_mine[$id]-} ]]; then
+    [[ -n ${clients[$id]-} ]] || refresh_clients
+    [[ -n ${clients[$id]-} ]] || return 1
+    IFS='|' read -r kind label pid <<< ${clients[$id]}
+    if [[ $kind == app ]]; then
+      if [[ $mode == lend ]]; then
+        [[ -n $label && $label == $me ]] && m=1
+      else
+        local_app "$pid" && m=1
+      fi
+    fi
+    is_mine[$id]=$m
+  fi
+  [[ ${is_mine[$id]} == 1 ]]
+}
+
+# This Mac's Rex.app took session $1.
+taken() {
+  local sid=$1
+  if [[ $mode == lend ]]; then
+    # Still running means still the session's agent: a newer forward replaces
+    # ours and stops it, and so does the host closing it.
+    [[ -n ${forwards[$sid]-} ]] && kill -0 ${forwards[$sid]} 2>/dev/null && return
+    rex -S $host forward ssh-agent -s $sid --agent $agent </dev/null >/dev/null 2>&1 &
+    forwards[$sid]=$!
+    log "$me took $sid: forwarding this Mac's agent"
+  else
+    # ssh-agent forwards (not port forwards), as id|lending Mac; the id is
+    # what `rex forward ls` prints, the tunnel block ID's last 6 digits.
+    local -a found
+    found=(${(f)"$(rex forward ls -s $sid --json 2>/dev/null | jq -r '.forwards[]?
+      | select((.listen // "") | contains("/rex/agent/")) | .block_id[-6:] + "|" + (.client_label // "?")')"})
+    (( $#found )) || return 0
+    local from=${(j:, :)${(u)found#*\|}}
+    if rex forward close -s $sid ${found%%\|*} >/dev/null 2>&1; then
+      log "this Mac took $sid back: closed the agent from $from"
+    else
+      log "this Mac took $sid back: FAILED to close the agent from $from"
+    fi
+  fi
+}
+
+# Session $1's owner is now client $2.
+saw() {
+  [[ -n $1 && -n $2 && ${owner[$1]-} != $2 ]] || return 0
+  owner[$1]=$2
+  mine $2 && taken $1
+}
+
+# The state before the event stream started, as owner lines.
+scan() {
+  local sid who
+  for sid in ${(f)"$(rx ls --json 2>/dev/null | jq -r '.sessions[]?.session_id')"}; do
+    who=$(rx api call -s $sid session.view 2>/dev/null | jq -r $owner_jq)
+    [[ -n $who ]] && print -r -- "owner|$sid|$who"
+  done
+}
+
+# Subscribe first, then read what already exists, so no change slips between
+# the two; seeing one both ways is harmless.
+events() {
+  rx events --all --json 2>/dev/null | jq --unbuffered -rR $events_jq &
+  sleep 2
+  scan
+  wait
+}
+
+# Returns when the event stream ends.
+follow() {
+  local kind a b c d
+  while IFS='|' read -r kind a b c d; do
+    case $kind in
+      joined) remember "$a" "$b" "$c" "$d" ;;
+      left) unset "clients[$a]" "is_mine[$a]" ;;
+      removed) unset "owner[$a]" ;;
+      owner) saw "$a" "$b" ;;
+    esac
+  done < <(events)
+}
+
+if [[ $mode == lend ]]; then
+  [[ -S $agent ]] || { print -u2 "rex-forward-agent: no 1Password agent at $agent"; exit 1 }
+  me=$(my_label)
+  [[ -n $me ]] || { print -u2 "rex-forward-agent: can't tell this Mac's Rex.app label"; exit 1 }
+  log "lending 1Password's SSH agent to the $host sessions $me takes"
+  follow
+else
+  log "reclaiming sessions for this Mac's 1Password when its Rex.app takes them"
+  while true; do
+    follow
+    # No server (Rex.app not running) or it restarted: try again soon.
+    clients=() owner=() is_mine=()
+    sleep 10
+  done
+fi

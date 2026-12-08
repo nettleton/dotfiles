@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.nettleton.rex-forward-agent</string>
+  <!-- Takes this Mac's Rex sessions back for its own 1Password: when this
+       Mac's Rex.app takes a session that another Mac lent its agent to, close
+       that forward (see rex-forward-agent). Waits for the Rex server while
+       Rex.app isn't running. (Re)loaded by
+       run_onchange_after_99-02_load-rex-forward-agent when this file changes. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{ .chezmoi.homeDir }}/.local/bin/rex-forward-agent</string>
+    <string>--local</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>{{ .chezmoi.homeDir }}/.local/state/rex-forward-agent/local.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{ .chezmoi.homeDir }}/.local/state/rex-forward-agent/local.log</string>
+</dict>
+</plist>

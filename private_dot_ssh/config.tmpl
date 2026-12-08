@@ -4,7 +4,10 @@
 {{- end }}
 {{- /* Lend this Mac's agent to the host you connect to: to the login shell
   (ForwardAgent) and, through rex-forward-agent started in the background, to
-  the terminals in the host's Rex sessions, which ssh's forward never reaches.
+  the terminals in each of the host's Rex sessions while this Mac's Rex.app
+  holds it (ssh's forward never reaches them). The host's own
+  `rex-forward-agent --local` LaunchAgent takes a session back when you go
+  back to the host, which also covers hosts that don't connect to this Mac.
   Connections share one, so rex-forward-agent's own connection (and later ones)
   ride on the first and 1Password approves once. ServerAlive lets a connection
   to a host that went away (the laptop leaving home) die within a minute
@@ -39,6 +42,9 @@ Host {{ .work.hostnames.mac_laptop }}
   User {{ .work.user }}
   IdentityFile ~/.ssh/work_laptop.pub
   {{- template "1password" }}
+  {{- if not .is_laptop }}
+  {{- template "lend-agent" (dict "home" .chezmoi.homeDir "label" "work-laptop") }}
+  {{- end }}
 Host insidelabs-git.{{ .work.domain }}
   User {{ .work.user }}
   IdentityFile ~/.ssh/gitlab_internal.pub
