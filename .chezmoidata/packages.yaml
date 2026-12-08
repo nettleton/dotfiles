@@ -280,6 +280,14 @@ packages:
     - github.com/nettleton/alfred-terminal
     - github.com/nettleton/alfred-vnc
     - github.com/nettleton/alfred-vpn
+  # Work Alfred workflows, fetched only on work machines (over SSH through the
+  # 1Password agent; dot_gitconfig rewrites the HTTPS URL). This file isn't a
+  # template and must not name the work domain or username (preflight's leak
+  # scan fails the apply), so write them as WORK_DOMAIN and WORK_USER: 04-03
+  # replaces them with .work.domain and .work.user. Other Macs get the
+  # deployed copy through iCloud.
+  alfred_work:
+    - insidelabs-git.WORK_DOMAIN/WORK_USER/alfred-work
   # Template collections for the alfred-email-templates workflow. Each entry
   # is a git repo (host/owner/name) of *.tmpl files, cloned over HTTPS to
   # ~/.config/alfred/email-templates/<name>

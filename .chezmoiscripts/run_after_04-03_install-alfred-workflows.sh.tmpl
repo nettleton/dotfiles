@@ -14,6 +14,18 @@
 # way to see a push is to fetch. Fetches run in parallel over HTTPS through
 # the gh credential helper (like nettleton/tap), so there is no 1Password
 # prompt; offline, the clones are used as they are. Silent when nothing changed.
+# Work repos (.packages.alfred_work, work machines only) spell the work domain
+# and username as the placeholders WORK_DOMAIN and WORK_USER, which are replaced
+# with .work.domain and .work.user here.
+# dot_gitconfig rewrites those HTTPS URLs to SSH, so they fetch through the
+# 1Password agent and may prompt.
+#
+# Alfred doesn't notice workflow folders added, removed or renamed outside
+# Alfred Preferences. It keeps running the old folder until it restarts, which
+# fails with "working directory doesn't exist". Changes also arrive through
+# iCloud from a deploy on another Mac. So on every Mac, the script records the
+# folder names and each managed workflow's info.plist hash as a fingerprint.
+# When the fingerprint changes and Alfred is running, Alfred is restarted.
 #
 # Before touching a workflow folder, the script hashes its contents as a git
 # tree (ignoring Alfred's per-user prefs.plist and .DS_Store) and looks it up:
@@ -34,9 +46,13 @@ shopt -s nullglob
 SRC_ROOT="$HOME/.local/share/alfred/workflows"
 ALFRED_JSON="$HOME/Library/Application Support/Alfred/prefs.json"
 SELF=".chezmoiscripts/run_after_04-03_install-alfred-workflows.sh.tmpl"
+STATE="$HOME/.local/state/alfred/workflows.fingerprint"
+ALFRED_ID="com.runningwithcrayons.Alfred"
 export GIT_TERMINAL_PROMPT=0
-# Give up on a stalled transfer instead of hanging the apply.
+# Give up on a stalled transfer instead of hanging the apply (HTTP, and SSH
+# for the work repos: off VPN their host doesn't answer).
 GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15)
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2}"
 
 # ~/Applications on work machines (brew.env sets --appdir there).
 apps=(/Applications/Alfred*.app "$HOME"/Applications/Alfred*.app)
@@ -65,6 +81,11 @@ mkdir -p "$SRC_ROOT"
 repos=(
 {{- range .packages.alfred }}
   "{{ . }}"
+{{- end }}
+{{- if .is_work_machine }}
+{{- range .packages.alfred_work }}
+  "{{ . | replace "WORK_DOMAIN" $.work.domain | replace "WORK_USER" $.work.user }}"
+{{- end }}
 {{- end }}
 )
 
@@ -260,6 +281,39 @@ for spec in ${repos[@]+"${repos[@]}"}; do
     echo "alfred: warning: workflows/$name still differs from HEAD after deploying; check it by hand"
   fi
 done
+
+# Restart Alfred if the workflow folders changed since the last restart.
+# On a Mac with no saved fingerprint, the first run restarts Alfred once.
+fingerprint() {
+  local d n
+  for d in "$WF_DIR"/*/; do
+    d=${d%/}
+    printf 'dir %s\n' "${d##*/}"
+  done
+  for spec in ${repos[@]+"${repos[@]}"}; do
+    n="${spec##*/}"
+    n="${n#alfred-}"
+    [ -f "$WF_DIR/$n/info.plist" ] || continue
+    printf 'plist %s %s\n' "$n" "$(shasum -a 256 <"$WF_DIR/$n/info.plist" | cut -d' ' -f1)"
+  done
+}
+now=$(fingerprint)
+if [ "$now" != "$(cat "$STATE" 2>/dev/null || true)" ]; then
+  restarted=1
+  if pgrep -qx Alfred; then
+    echo "alfred: workflow folders changed; restarting Alfred"
+    osascript -e "quit app id \"$ALFRED_ID\"" >/dev/null 2>&1 || true
+    for _ in $(seq 50); do pgrep -qx Alfred || break; sleep 0.1; done
+    if pgrep -qx Alfred || ! open -b "$ALFRED_ID"; then
+      echo "alfred: warning: could not restart Alfred; quit and reopen it by hand"
+      restarted=0
+    fi
+  fi
+  if [ "$restarted" = 1 ]; then
+    mkdir -p "${STATE%/*}"
+    printf '%s\n' "$now" >"$STATE"
+  fi
+fi
 
 exit 0
 {{ end -}}
