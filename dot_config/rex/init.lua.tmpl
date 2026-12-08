@@ -60,8 +60,8 @@ rex.bind("resize/enter", "client.mode.exit")
 -- cmd+r was Rex's Refresh Sessions; it moves to shift+cmd+r.
 rex.bind("shift+cmd+r", "session.refresh")
 
--- Command palette on hyper+p too (caps lock is hyper through Karabiner).
-rex.bind("ctrl+alt+shift+cmd+p", "client.palette.toggle")
+-- Command palette on shift+cmd+p. Not hyper+p: an Alfred workflow uses it.
+rex.bind("shift+cmd+p", "client.palette.toggle")
 
 ---------------------------------------------------------------------------
 -- Resume rules: what comes back after the Rex server restarts.
