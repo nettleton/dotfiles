@@ -31,10 +31,18 @@ permission rules. This is a guard against mistakes, not a sandbox: it reads
 the command line, so a rex call hidden in a script, `sh -c '...'` or an alias
 isn't seen, and a label is only a convention.
 
+It reads the command twice: as shlex's words, and as a crude scan of the raw
+text for rex at the start of a command, because quotes shlex misreads
+(apostrophes in prose) can fail the parse or merge `; rex capture ...` into
+one word. Heredoc bodies are dropped first (they're data: a commit message
+saying "1Password's" mustn't block), except when the heredoc feeds a shell or
+ssh, whose body is checked as commands. Tests: tests/hooks/.
+
 Exit 0 = allow, exit 2 = block (the reason on stderr goes back to Claude).
 """
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -59,6 +67,57 @@ SEPARATORS ={";", "&", "&&", "|", "||", "(", ")", "\n"}
 def block(reason):
     sys.stderr.write("rex-session-guard: %s\n" % reason)
     sys.exit(2)
+
+
+# A heredoc operator (not a <<< here-string) and its delimiter word.
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([A-Za-z_][\w.-]*))")
+# A shell that runs its stdin as commands: `bash <<EOF`, `ssh host <<EOF`.
+SHELL_STDIN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:ba|z|da|k|fi|c|tc)?sh(?:\s|$)|(?:^|[\s;&|(])ssh\s")
+
+
+def heredocs(cmd):
+    """(cmd without heredoc bodies, bodies whose reader runs them as commands).
+
+    shlex knows nothing of heredocs, so a body's apostrophes ("1Password's")
+    would open quotes that never close. A body is data, unless it feeds a shell.
+    """
+    out, run, pending = [], [], []
+    lines = cmd.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        for m in HEREDOC.finditer(line):
+            word = m.group(2) or m.group(3) or m.group(4)
+            pending.append((word, bool(m.group(1)), bool(SHELL_STDIN.search(line[:m.start()]))))
+        for word, dash, shell in pending:
+            body = []
+            while i < len(lines):
+                end = lines[i].lstrip("\t") if dash else lines[i]
+                i += 1
+                if end == word:
+                    break
+                body.append(lines[i - 1])
+            if shell:
+                run.append("\n".join(body))
+        pending = []
+    return "\n".join(out), run
+
+
+# A rex command in the raw text: at the start of a command (after a
+# separator, `$(`, a backtick, or env assignments), so prose that mentions rex
+# doesn't count. Runs to the next separator.
+RAW_REX = re.compile(r"(?:^|[;&|(`\n])\s*(?:\w+=\S*\s+)*(?:(?:command|exec|env|nohup|time|sudo)\s+)*"
+                     r"(?:\S*/)?rex(?=\s|$)([^;&|()`\n]*)")
+
+
+def raw_rex_calls(cmd):
+    """The argument words of each rex command in cmd, split crudely, as a check
+    that doesn't depend on shlex: quotes it misreads can merge a whole
+    `; rex capture ...` into one word it never looks at."""
+    for m in RAW_REX.finditer(cmd):
+        yield [w.strip("'\"") for w in m.group(1).split()]
 
 
 def segments(cmd):
@@ -208,17 +267,39 @@ def main():
     cmd = (data.get("tool_input") or {}).get("command") or ""
     if "rex" not in cmd:
         return
+    reason = guard(cmd)
+    if reason:
+        block(reason)
+
+
+def guard(cmd, depth=0):
+    """A reason to block cmd, or None."""
+    if "rex" not in cmd:
+        return None
+    cmd, bodies = heredocs(cmd)
+    for body in bodies:
+        if depth < 3:
+            reason = guard(body, depth + 1)
+            if reason:
+                return reason
+    # Precise: shlex's words. It can fail on (or misread) quotes it doesn't
+    # understand, so the crude raw scan below always runs as well.
     try:
         segs = list(segments(cmd))
     except ValueError:
-        block("can't parse a command that mentions rex; split it up or quote it plainly")
+        segs = []
     for seg in segs:
         for i, tok in enumerate(seg):
             if is_rex(tok):
                 reason = check(seg[i + 1:])
                 if reason:
-                    block(reason)
+                    return reason
                 break
+    for args in raw_rex_calls(cmd):
+        reason = check(args)
+        if reason:
+            return reason
+    return None
 
 
 if __name__ == "__main__":

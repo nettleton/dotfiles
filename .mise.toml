@@ -7,8 +7,8 @@ description = "Run the full Phase-1 test suite"
 run = "./tests/run.sh"
 
 [tasks."test:hermetic"]
-description = "Hermetic (no-network) checks only: schema, render matrix, lint, leak scan"
-run = "./tests/run.sh --offline schema render lint leak"
+description = "Hermetic (no-network) checks only: schema, render matrix, lint, hook tests, leak scan"
+run = "./tests/run.sh --offline schema render lint hooks leak"
 
 [tasks.check]
 # mise appends extra CLI args to the run command, so `mise run check render`

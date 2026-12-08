@@ -9,7 +9,7 @@ of `$HOME` (the `.mise.toml` task file is a root dot-file, auto-ignored by chezm
 ```bash
 mise run test                  # everything (mise trust once, first time)
 mise run test:hermetic         # skip network checks (schema + leak only)
-mise run check exist           # a single check: schema|exist|security|prune|leak
+mise run check exist           # a single check: schema|render|lint|hooks|exist|security|prune|leak
 mise tasks                     # list all tasks
 
 # or call the runner directly (no mise needed):
@@ -29,6 +29,7 @@ re-collected in a `-- issues --` block per script and a labeled
 |---|---|---|---|
 | `check_render.sh`          | A1 | hermetic render matrix: every template × every synthetic profile (`tests/fixtures/`), op faked by `tests/stubbin/op`; machine-guard + .chezmoiignore routing assertions | no |
 | `check_lint.sh`            | A2 | lint rendered scripts (personal+work profiles) + raw shell: bash -n, shellcheck (errors), fish -n | no |
+| `check_hooks.sh`           | A8 | unittest suites in `tests/hooks/` for the Claude Code hooks in `dot_claude/hooks/` (`rex-session-guard.py`), with stub CLIs | no |
 | `check_packages_schema.sh` | A3 | packages.yaml valid, no dup/cross-list dup, mas id+name | no |
 | `check_packages_exist.sh`  | A4 | every brew/cask exists upstream; mas ids (advisory) | yes |
 | `check_security.sh`        | A7 | deprecated/**disabled** (all pkgs); archived/stale + CVE via `brew vulns` (added pkgs) | yes |

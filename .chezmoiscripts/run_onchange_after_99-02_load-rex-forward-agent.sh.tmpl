@@ -22,6 +22,25 @@ fi
 mkdir -p "$HOME/.local/state/rex-forward-agent"
 
 launchctl bootout "gui/$uid/$label" 2>/dev/null || true
-launchctl bootstrap "gui/$uid" "$plist"
+# bootout returns before launchd has torn a running job down, and bootstrapping
+# it meanwhile fails with "5: Input/output error": wait for it to go, then
+# retry a few times in case it was still on its way out.
+for _ in $(seq 20); do
+  launchctl print "gui/$uid/$label" >/dev/null 2>&1 || break
+  sleep 0.5
+done
+for _ in 1 2 3 4 5; do
+  if launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null; then
+    echo "rex-forward-agent: (re)loaded, log: ~/.local/state/rex-forward-agent/local.log"
+    exit 0
+  fi
+  sleep 1
+done
+# A last try that shows launchctl's error. Failing makes the next apply re-run
+# this script (run_onchange_ records only a success).
+launchctl bootstrap "gui/$uid" "$plist" || {
+  echo "rex-forward-agent: couldn't load $label" >&2
+  exit 1
+}
 echo "rex-forward-agent: (re)loaded, log: ~/.local/state/rex-forward-agent/local.log"
 {{- end -}}
