@@ -17,9 +17,9 @@
 #
 # Both are needed for a one-way connection: when the laptop views a Studio
 # session and you then go back to the Studio, only the Studio knows, so the
-# Studio's own --local closes the laptop's forward. Lend stops when HOST's
-# event stream ends (HOST went away); HOST's terminals then fall back to HOST's
-# agent. --local runs for good (a LaunchAgent) and reconnects when the server
+# Studio's own --local closes the laptop's forward. Lend stops when HOST
+# stops answering (HOST went away; a stream that merely dropped is followed
+# again); HOST's terminals then fall back to HOST's agent. --local runs for good (a LaunchAgent) and reconnects when the server
 # restarts.
 #
 # --background returns at once and leaves one copy per HOST running, logging
@@ -212,7 +212,17 @@ if [[ $mode == lend ]]; then
   me=$(my_label)
   [[ -n $me ]] || { print -u2 "rex-forward-agent: can't tell this Mac's Rex.app label"; exit 1 }
   log "lending 1Password's SSH agent to the $host sessions $me takes"
-  follow
+  while true; do
+    follow
+    # The stream also ends when the connection behind it drops and Rex.app's
+    # own reconnects (sleep, a network change): that connection's LocalCommand
+    # found this copy still running and left it to carry on. So keep going
+    # while HOST answers, and stop only when it doesn't (HOST went away).
+    sleep 5
+    rx client ls --json >/dev/null 2>&1 || break
+    clients=() owner=() is_mine=()
+    log "reconnected to $host"
+  done
 else
   log "reclaiming sessions for this Mac's 1Password when its Rex.app takes them"
   while true; do
