@@ -26,11 +26,20 @@
 # checkout's branch), and the agent renames it after its task.
 #
 # Usage:
-#   cs [dir] [agent...]      session for dir (default: cwd). In a repo that has
-#                            managed worktrees, prompts to resume/new/plain.
-#   cs -w <slug> [agent...]  create (or reuse) a managed worktree for the current
-#                            repo on a branch derived from <slug>, open it in a
-#                            new tab.
+#   cs [dir] [agent...]      session for dir (default: cwd). In a repo's main
+#                            checkout that already has a session or managed
+#                            worktrees, prompts: open a worktree, start one on a
+#                            branch with no checkout (origin's included, after a
+#                            fetch) or a new one, go to the open session, or
+#                            build a plain one here. Elsewhere, a dir that
+#                            already has a session offers to go there.
+#   cs -w <name> [agent...]  create (or reuse) a managed worktree for the current
+#                            repo and open its session. <name> is a branch
+#                            (local or origin's) or part of one (prompts with
+#                            the matches), else a new branch named its slug.
+#                            Opening a session goes to it if it's already open,
+#                            else builds in this tab when it's a plain shell,
+#                            else opens a tab (and goes there).
 #   cs list                  list this repo's managed worktrees.
 #   cs rm [slug|.|path]      remove a managed worktree (default: the current
 #                            one). Run from inside its session, this also tears
@@ -223,13 +232,70 @@ for s in json.load(sys.stdin).get("sessions", []):
 ' "$label"
 end
 
-function __cs_rex_here --description "This terminal's Rex session ID, then how many windows it has"
+function __cs_rex_here --description "This terminal's Rex session ID, how many windows it has, and how many blocks this window has"
     rex session inspect --json 2>/dev/null | python3 -c '
 import json, sys
 s = json.load(sys.stdin)
 print(s["session_id"])
 print(len(s.get("windows", [])))
-'
+for w in s.get("windows", []):
+    ids = [b.get("block_id") for l in w.get("layers", []) for b in l.get("blocks", [])]
+    if sys.argv[1] in ids:
+        print(len(ids))
+        break
+else:
+    print(0)
+' "$REX_BLOCK"
+end
+
+function __cs_rex_live --argument-names dir --description "A live Rex coding session for dir: agent block, session, window, tab label"
+    # From the registry __cs_build_layout_rex writes; a session counts while
+    # its agent pane still exists.
+    python3 -c '
+import json, os, shlex, subprocess, sys
+d, reg = sys.argv[1], sys.argv[2]
+def rex(*a):
+    r = subprocess.run(["rex", *a, "--json"], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        return None
+agents = []
+try:
+    names = sorted(os.listdir(reg), reverse=True)
+except OSError:
+    names = []
+for n in names:
+    if not n.endswith(".fish"):
+        continue
+    v = {}
+    try:
+        for line in open(os.path.join(reg, n)):
+            p = shlex.split(line)
+            if len(p) == 4 and p[:2] == ["set", "-gx"]:
+                v[p[2]] = p[3]
+    except (OSError, ValueError):
+        continue
+    if v.get("CODING_SESSION_DIR") == d and v.get("CODING_SESSION_AGENT_REX_BLOCK"):
+        agents.append(v["CODING_SESSION_AGENT_REX_BLOCK"])
+if not agents:
+    sys.exit(0)
+# rex block inspect only finds blocks in its own session, so look through
+# every session.
+for sess in (rex("session", "ls") or {}).get("sessions", []):
+    s = rex("session", "inspect", sess["session_id"]) or {}
+    for w in s.get("windows", []):
+        ids = {b.get("block_id") for l in w.get("layers", []) for b in l.get("blocks", [])}
+        for a in agents:
+            if a in ids:
+                print(a, s["session_id"], w["window_id"], w.get("label", ""), sep="\n")
+                sys.exit(0)
+' "$dir" (__cs_rex_dir)
+end
+
+function __cs_rex_goto --argument-names session window --description "Show a Rex session's window: focus it on the server and in this Mac's Rex.app"
+    rex window focus -s "$session" "$window" >/dev/null 2>&1
+    __cs_rex_show "$session" "$window"
 end
 
 function __cs_rex_show --argument-names session window --description "Best effort: bring this Mac's Rex.app to a session's window"
@@ -281,12 +347,9 @@ function __cs_rex_open_tab --argument-names dir --description "Open a coding ses
         echo "code-session: failed to open a Rex window for $label"
         return 1
     end
-    # Created elsewhere than this terminal's session: go there.
-    set -l here (__cs_rex_here)
-    if test "$session" != "$here[1]"
-        echo "code-session: opened "(basename "$dir")" in Rex session '$label'"
-        __cs_rex_show "$session" "$window"
-    end
+    # Go there, so the session doesn't build unseen in a background tab.
+    echo "code-session: opened "(basename "$dir")" in a new tab of Rex session '$label'"
+    __cs_rex_goto "$session" "$window"
 end
 
 function __cs_json_get --argument-names path --description "Read one value from JSON on stdin; path like block_ids.0"
@@ -302,27 +365,199 @@ except Exception:
 ' "$path"
 end
 
-function __cs_new_worktree_session --argument-names slug --description "Create (or reuse) a managed worktree and open it in a new tab"
-    set slug (__cs_slugify "$slug")
-    if test -z "$slug"
-        echo "code-session: need a slug, e.g. cs -w fix-login"
+function __cs_fetch --argument-names dir --description "Fetch origin quietly (10s connect timeout), so remote branches are current"
+    git -C "$dir" remote get-url origin >/dev/null 2>&1; or return 0
+    # Once per cs command (code-session clears it).
+    test "$__cs_fetched" = "$dir"; and return 0
+    set -g __cs_fetched "$dir"
+    echo "code-session: fetching origin…"
+    set -l ssh_cmd $GIT_SSH_COMMAND
+    test -n "$ssh_cmd"; or set ssh_cmd "ssh -o ConnectTimeout=10"
+    GIT_SSH_COMMAND=$ssh_cmd GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet --prune origin
+    or echo "code-session: couldn't fetch origin; branches may be out of date"
+end
+
+function __cs_branch_candidates --argument-names dir --description "Branches with no checkout yet, newest first: local ones, then origin's without a local copy"
+    set -l taken
+    for line in (git -C "$dir" worktree list --porcelain 2>/dev/null)
+        string match -rq '^branch refs/heads/(?<b>.*)' -- $line; and set -a taken $b
+    end
+    set -l seen
+    for ref in (git -C "$dir" for-each-ref --sort=-committerdate --format='%(refname)' refs/heads refs/remotes/origin)
+        set -l name (string replace -r '^refs/(heads|remotes/origin)/' '' -- $ref)
+        test "$name" = HEAD; and continue
+        contains -- $name $taken $seen; and continue
+        set -a seen $name
+        echo $name
+    end
+end
+
+function __cs_pick_branch --argument-names dir query --description "Resolve query to a branch name: an exact branch, one picked from matches, or a new one"
+    # Prints the chosen branch (existing or new); nothing on cancel.
+    if git -C "$dir" show-ref --verify --quiet "refs/heads/$query"
+        or git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$query"
+        echo $query
+        return
+    end
+    set -l slug (__cs_slugify "$query")
+    test -n "$slug"; or return 1
+    set -l matches
+    if isatty stdin
+        for b in (__cs_branch_candidates "$dir")
+            string match -qi -- "*$query*" "$b"; or string match -q -- "*$slug*" (__cs_slugify "$b")
+            and set -a matches $b
+        end
+    end
+    if test (count $matches) -eq 0
+        echo $slug
+        return
+    end
+    echo "Branches matching '$query':" >&2
+    for i in (seq (count $matches))
+        echo "  [$i] $matches[$i]" >&2
+    end
+    read -l -P "use [#] / [n]ew branch '$slug' / [c]ancel: " ans
+    set ans (string trim -- "$ans")
+    switch "$ans"
+        case n new
+            echo $slug
+        case '*'
+            if string match -rq '^[0-9]+$' -- "$ans"; and test "$ans" -ge 1; and test "$ans" -le (count $matches)
+                echo $matches[$ans]
+            else if test -n "$ans"; and not contains -- "$ans" c cancel
+                echo "code-session: unrecognized choice '$ans'" >&2
+                return 1
+            end
+    end
+end
+
+function __cs_worktree_for --argument-names top branch --description "Create (or reuse) the managed worktree for branch; print its path"
+    # The directory is named for the branch's slug. A branch that's only on
+    # origin gets a local branch tracking it; an unknown name becomes a new
+    # branch off the main checkout's HEAD.
+    set -l slug (__cs_slugify "$branch")
+    set -l wtpath (__cs_root)/(basename "$top")-$slug
+    # Already checked out in a managed worktree (whatever its directory)?
+    set -l p
+    for line in (git -C "$top" worktree list --porcelain 2>/dev/null)
+        if string match -rq '^worktree (?<wp>.*)' -- $line
+            set p $wp
+        else if test "$line" = "branch refs/heads/$branch"
+            if string match -q -- (__cs_root)/'*' "$p"
+                echo $p
+                return
+            end
+            echo "code-session: '$branch' is checked out in $p" >&2
+            return 1
+        end
+    end
+    if test -d "$wtpath"
+        echo $wtpath
+        return
+    end
+    mkdir -p (__cs_root)
+    if git -C "$top" show-ref --verify --quiet "refs/heads/$branch"
+        git -C "$top" worktree add "$wtpath" "$branch" >&2; or return 1
+    else if git -C "$top" show-ref --verify --quiet "refs/remotes/origin/$branch"
+        git -C "$top" worktree add --track -b "$branch" "$wtpath" "origin/$branch" >&2; or return 1
+    else
+        git -C "$top" worktree add -b "$slug" "$wtpath" >&2; or return 1
+    end
+    echo $wtpath
+end
+
+function __cs_new_worktree_session --argument-names query --description "Create (or reuse) a managed worktree for a branch and open its session"
+    set -l agent $argv[2..]
+    if test -z "$query"
+        echo "code-session: need a branch or slug, e.g. cs -w fix-login"
         return 1
     end
-    set -l top (git rev-parse --show-toplevel 2>/dev/null)
+    set -l top (__cs_main_worktree)
     if test -z "$top"
         echo "code-session: not inside a git repository"
         return 1
     end
-    set -l wtpath (__cs_root)/(basename "$top")-$slug
-    if not test -d "$wtpath"
-        mkdir -p (__cs_root)
-        if git -C "$top" show-ref --verify --quiet "refs/heads/$slug"
-            git -C "$top" worktree add "$wtpath" "$slug"; or return 1
-        else
-            git -C "$top" worktree add -b "$slug" "$wtpath"; or return 1
+    if not git -C "$top" show-ref --verify --quiet "refs/heads/$query"
+        __cs_fetch "$top"
+    end
+    set -l branch (__cs_pick_branch "$top" "$query"); or return 1
+    test -n "$branch"; or return 0
+    set -l wtpath (__cs_worktree_for "$top" "$branch"); or return 1
+    __cs_open_session "$wtpath" --resume $agent
+end
+
+function __cs_has_conversation --argument-names dir --description "Does Claude Code have a conversation to --continue in dir?"
+    # Claude Code keeps a dir's transcripts in ~/.claude/projects/<dir with
+    # every non-alphanumeric character as ->, and writes one only after the
+    # first prompt.
+    set -l proj ~/.claude/projects/(string replace -ra '[^A-Za-z0-9]' - -- "$dir")
+    count $proj/*.jsonl >/dev/null
+end
+
+function __cs_can_build_here --argument-names dir --description "Is this tab a plain shell that can become dir's session? (Rex: renames a lone session for the repo)"
+    set -q CODING_SESSION_ROLE; and return 1
+    set -q CODING_SESSION_TERMINAL_KITTY_WINDOW_ID; and return 1
+    isatty stdin; or return 1
+    switch (__cs_term)
+        case rex
+            set -l here (__cs_rex_here)
+            test "$here[3]" = 1; or return 1
+            set -l label (__cs_rex_label "$dir")
+            set -l session (__cs_rex_session_id "$label")
+            test -n "$session"; and test "$session" = "$here[1]"; and return 0
+            if test -z "$session"; and test "$here[2]" = 1
+                rex session rename "$label" >/dev/null
+                return 0
+            end
+            return 1
+        case kitty
+            set -l n (kitty @ ls --match id:$KITTY_WINDOW_ID 2>/dev/null | python3 -c '
+import json, sys
+for osw in json.load(sys.stdin):
+    for tab in osw["tabs"]:
+        if any(w["id"] == int(sys.argv[1]) for w in tab["windows"]):
+            print(len(tab["windows"]))
+' $KITTY_WINDOW_ID)
+            test "$n" = 1
+        case '*'
+            return 1
+    end
+end
+
+function __cs_open_session --argument-names dir --description "Open dir's coding session: go to a live one, else build in this tab if it's a plain shell, else open a tab"
+    # Arguments after dir: --resume (continue the dir's last conversation if
+    # it has one), then the agent command.
+    set -l rest $argv[2..]
+    set -l resume
+    if test "$rest[1]" = --resume
+        set resume --resume
+        set -e rest[1]
+    end
+    if test (__cs_term) = rex
+        set -l live (__cs_rex_live "$dir")
+        if test -n "$live[1]"
+            echo "code-session: "(basename "$dir")" already has a session (tab '$live[4]'); going there"
+            __cs_rex_goto "$live[2]" "$live[3]"
+            return
         end
     end
-    __cs_open_tab "$wtpath"
+    if __cs_can_build_here "$dir"
+        set -l agent $rest
+        if test (count $agent) -eq 0
+            set agent (__cs_default_agent)
+            test -n "$resume"; and __cs_has_conversation "$dir"; and set agent $agent --continue
+        end
+        __cs_build_layout "$dir" $agent
+        return
+    end
+    if test (count $rest) -gt 0
+        # Only the Rex path takes an agent command for a new tab.
+        if test (__cs_term) = rex
+            __cs_rex_open_tab "$dir" -- $rest
+            return
+        end
+    end
+    __cs_open_tab "$dir" $resume
 end
 
 function __cs_build_layout --argument-names dir --description "Build the splits layout in the current tab and run the agent"
@@ -476,6 +711,7 @@ for osw in data:
 end
 
 function code-session -d "Turn a kitty or Rex tab into a coding session layout; manage worktree sessions"
+    set -e __cs_fetched
     # ---- subcommands / flags ----
     switch "$argv[1]"
         case list --list
@@ -505,19 +741,20 @@ function code-session -d "Turn a kitty or Rex tab into a coding session layout; 
             end
             return
         case -w --worktree
-            __cs_new_worktree_session "$argv[2]"
+            __cs_new_worktree_session $argv[2..]
             return
         case --build
             # Internal: build the layout here with no discovery prompt. The
             # agent defaults to the machine default; CODING_SESSION_RESUME (set
             # by __cs_open_tab --resume) appends --continue to pick the dir's
-            # most recent session back up. NOTE: on work machines this becomes
-            # `devai launch claude --continue`; adjust if devai doesn't forward.
+            # most recent session back up, when it has one (else claude fails
+            # with "No conversation found to continue"). NOTE: on work machines
+            # this becomes `devai launch claude --continue`.
             set -l bdir $argv[2]
             set -l bagent $argv[3..]
             if test (count $bagent) -eq 0
                 set bagent (__cs_default_agent)
-                if set -q CODING_SESSION_RESUME
+                if set -q CODING_SESSION_RESUME; and __cs_has_conversation "$bdir"
                     set bagent $bagent --continue
                 end
             end
@@ -529,6 +766,7 @@ function code-session -d "Turn a kitty or Rex tab into a coding session layout; 
     # ---- normal path: dir + agent ----
     set -l dir (test -n "$argv[1]" && echo $argv[1] || pwd)
     set -l agent $argv[2..]
+    set -l user_agent $agent
 
     set dir (realpath "$dir")
     if not test -d "$dir"
@@ -562,39 +800,89 @@ function code-session -d "Turn a kitty or Rex tab into a coding session layout; 
         return
     end
 
-    # Worktree discovery: if dir is a repo with managed worktrees (and isn't
-    # itself one), offer to resume/new/plain. Skipped when non-interactive.
-    set -l in_wt 0
-    string match -q -- (__cs_root)/'*' "$dir"; and set in_wt 1
-    if isatty stdin; and test "$in_wt" = 0
-        set -l wts (__cs_list_worktrees "$dir")
-        if test (count $wts) -gt 0
-            echo "Managed worktrees for "(basename "$dir")":"
-            for i in (seq (count $wts))
-                echo "  [$i] "(basename "$wts[$i]")" ("(git -C "$wts[$i]" rev-parse --abbrev-ref HEAD 2>/dev/null)")"
+    # Discovery (interactive only). In a repo's main checkout that already has
+    # a session or managed worktrees, offer those, plus the branches with no
+    # checkout yet (origin's too, after a fetch) to start a worktree on. In
+    # any other dir that already has a session, offer to go there.
+    if isatty stdin
+        set -l main (__cs_main_worktree "$dir")
+        set -l live
+        test (__cs_term) = rex; and set live (__cs_rex_live "$dir")
+        set -l wts
+        test "$main" = "$dir"; and set wts (__cs_list_worktrees "$dir")
+        if test "$main" = "$dir"; and begin; test -n "$live[1]"; or test (count $wts) -gt 0; end
+            echo (basename "$dir")":"
+            if test -n "$live[1]"
+                echo "  this checkout already has a coding session (tab '$live[4]')"
             end
-            read -l -P "resume [#] / [n]ew <slug> / [p]lain / [c]ancel: " ans
+            __cs_fetch "$dir"
+            set -l choices
+            if test (count $wts) -gt 0
+                echo "Worktrees:"
+                for p in $wts
+                    set -a choices $p
+                    set -l note ""
+                    if test (__cs_term) = rex
+                        set -l l (__cs_rex_live "$p")
+                        test -n "$l[1]"; and set note "  (open in tab '$l[4]')"
+                    end
+                    echo "  ["(count $choices)"] "(basename "$p")" ("(git -C "$p" rev-parse --abbrev-ref HEAD 2>/dev/null)")$note"
+                end
+            end
+            set -l branches (__cs_branch_candidates "$dir")
+            if test (count $branches) -gt 0
+                echo "Branches without a worktree (newest first):"
+                for b in $branches[1..15]
+                    set -a choices "branch:$b"
+                    echo "  ["(count $choices)"] $b"
+                end
+                test (count $branches) -gt 15; and echo "  … "(math (count $branches) - 15)" more: n <name> finds them"
+            end
+            set -l prompt "open [#] / [n]ew <branch or slug>"
+            test -n "$live[1]"; and set prompt "$prompt / [g]o to the open session"
+            read -l -P "$prompt / [p]lain here / [c]ancel: " ans
             set ans (string trim -- "$ans")
-            set -l tok (string split -- ' ' "$ans")
+            set -l tok (string split -n -- ' ' "$ans")
             switch "$tok[1]"
                 case '' c cancel
                     return 0
-                case n new
-                    if test -z "$tok[2]"
-                        echo "code-session: need a slug: n <slug>"
-                        return 1
-                    end
-                    __cs_new_worktree_session "$tok[2]"
-                    return
-                case p plain
-                    # fall through to a plain session in this tab
-                case '*'
-                    if string match -rq '^[0-9]+$' -- "$tok[1]"; and test "$tok[1]" -ge 1; and test "$tok[1]" -le (count $wts)
-                        __cs_open_tab "$wts[$tok[1]]" --resume
+                case g go
+                    if test -n "$live[1]"
+                        __cs_rex_goto "$live[2]" "$live[3]"
                         return
                     end
                     echo "code-session: unrecognized choice '$ans'"
                     return 1
+                case n new
+                    if test -z "$tok[2]"
+                        echo "code-session: need a branch or slug: n <name>"
+                        return 1
+                    end
+                    __cs_new_worktree_session "$tok[2]" $user_agent
+                    return
+                case p plain
+                    # fall through to a plain session in this tab
+                case '*'
+                    if string match -rq '^[0-9]+$' -- "$tok[1]"; and test "$tok[1]" -ge 1; and test "$tok[1]" -le (count $choices)
+                        set -l c $choices[$tok[1]]
+                        if string match -q 'branch:*' -- "$c"
+                            set c (__cs_worktree_for "$dir" (string replace 'branch:' '' -- "$c")); or return 1
+                        end
+                        __cs_open_session "$c" --resume $user_agent
+                        return
+                    end
+                    echo "code-session: unrecognized choice '$ans'"
+                    return 1
+            end
+        else if test -n "$live[1]"
+            read -l -P (basename "$dir")" already has a coding session (tab '$live[4]'): [G]o there / [p]lain here anyway / [c]ancel: " ans
+            switch (string trim -- "$ans")
+                case '' g G go
+                    __cs_rex_goto "$live[2]" "$live[3]"
+                    return
+                case p plain
+                case '*'
+                    return 0
             end
         end
     end
