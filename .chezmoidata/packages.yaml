@@ -24,6 +24,7 @@ packages:
     # two thrash. Rendered as `trusted: true` on the Brewfile brew line AND
     # into ~/.homebrew/trust.json.
     trusted_formulae:
+      - "nettleton/tap/courier"
       - "sharkyger/tap/safe-upgrade"
     brews:
       - awscli
@@ -76,6 +77,7 @@ packages:
       - mise
       - neovim
       - "nettleton/tap/calbuddy"
+      - "nettleton/tap/courier"
       - nghttp2
       - openconnect
       - pandoc
