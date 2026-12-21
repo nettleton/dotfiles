@@ -89,6 +89,11 @@ workspace
 # github.com/nettleton/mailmate-export-to-project writes to <project>/docs/emails/
 **/docs/emails/
 
+# Per-repo inbox: meeting recaps, documents and other reference material #
+###################
+# Anchored: only <repo root>/inbox/, not inbox/ directories deeper down
+/inbox/
+
 # mise personal overrides (per-project env, e.g. AWS_PROFILE) #
 ###################
 mise.local.toml
