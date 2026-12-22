@@ -170,4 +170,4 @@ Switching takes about a second after the take, and a Rex iOS client taking a ses
 `~/.rgignore` un-ignores `**/docs/emails/` (MailMate exports) and `**/inbox/` (each repo's root `inbox/`, a dump for meeting recaps and other documents, anchored as `/inbox/`), both ignored by `~/.gitignore_global`, for ripgrep, which reads it from every parent directory and ranks it above gitignore rules. Claude Code's Grep/Glob run ripgrep, so they see those files in any project under `~`; git and fd don't read it.
 
 ### Managed Configs (`dot_config/`)
-Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, Rex, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, and others.
+Includes config for: fish shell, neovim (Lua-based with lazy.nvim), kitty, Rex, starship prompt, karabiner, gh/glab CLIs, SwiftBar plugins, fd, vale, zk, calBuddy, cfl (Confluence; config, with its token from 1Password, and the `confluence` skill on personal/work Macs only; the brew everywhere), and others.

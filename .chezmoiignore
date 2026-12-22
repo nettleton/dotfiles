@@ -42,6 +42,8 @@ Library/LaunchAgents/io.nettleton.rex-forward-agent.plist
 # MailMate is only used on the primary user's personal/work machines; its
 # bundle config has no purpose on the wife/child machines.
 .config/calendar-cli-mmbundle/config.fish
+# The cfl (Confluence) Claude skill, like its config above.
+.claude/skills/confluence
 {{- end }}
 
 # Test suite — source-only, never applied to $HOME.
