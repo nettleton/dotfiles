@@ -20,7 +20,7 @@
 # whatever is there; every other key and every devai hook is left alone.
 #
 # Any hook group whose command mentions code-session-state.py,
-# rex-session-guard.py or "ledger hook" is ours: it is
+# rex-session-guard.py or "command -v ledger" is ours: it is
 # removed and re-added, so the merge is idempotent. If the result equals the
 # current file, the original bytes are echoed back so chezmoi sees no change.
 #
@@ -33,7 +33,7 @@ import json
 import re
 import sys
 
-OURS = ("code-session-state.py", "rex-session-guard.py", "ledger hook")
+OURS = ("code-session-state.py", "rex-session-guard.py", "command -v ledger")
 # A command that runs a program named rex: "rex …", "/path/to/rex …", or a
 # quoted path to it.
 REX_HOOK = re.compile(r"""(^|[\s/'"])rex(['"]?\s|['"]?$)""")
