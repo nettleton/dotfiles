@@ -101,7 +101,8 @@ assert_managed work     ".config/swiftbar/solaredge.15m.py" no
 assert_managed personal ".claude/settings.json" yes
 assert_managed work     ".claude/settings.json" yes
 # cfl (Confluence) config + skill: personal and work, not wife/child
-for t in ".config/cfl/config.toml" ".claude/skills/confluence/SKILL.md"; do
+for t in ".config/cfl/config.toml" ".claude/skills/confluence/SKILL.md" \
+         ".claude/skills/inbox-outbox/SKILL.md"; do
   assert_managed personal "$t" yes
   assert_managed work     "$t" yes
   assert_managed wife     "$t" no

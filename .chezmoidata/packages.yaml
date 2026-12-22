@@ -26,6 +26,7 @@ packages:
     trusted_formulae:
       - "nettleton/tap/cfl"
       - "nettleton/tap/courier"
+      - "nettleton/tap/ledger"
       - "sharkyger/tap/safe-upgrade"
     brews:
       - awscli
@@ -80,6 +81,7 @@ packages:
       - "nettleton/tap/calbuddy"
       - "nettleton/tap/cfl"
       - "nettleton/tap/courier"
+      - "nettleton/tap/ledger"
       - nghttp2
       - openconnect
       - pandoc

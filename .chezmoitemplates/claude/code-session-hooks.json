@@ -46,6 +46,16 @@
           "timeout": 5
         }
       ]
+    },
+    {
+      "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "l=$(command -v ledger) || l=/opt/homebrew/bin/ledger; if [ -x \"$l\" ]; then \"$l\" hook pre-tool-use; fi",
+          "timeout": 5
+        }
+      ]
     }
   ],
   "PostToolUse": [
@@ -55,6 +65,16 @@
         {
           "type": "command",
           "command": "[ -z \"$KITTY_WINDOW_ID$REX_BLOCK\" ] || ~/.claude/hooks/code-session-state.py",
+          "timeout": 5
+        }
+      ]
+    },
+    {
+      "matcher": "Write|Edit|MultiEdit",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "l=$(command -v ledger) || l=/opt/homebrew/bin/ledger; if [ -x \"$l\" ]; then \"$l\" hook post-tool-use; fi",
           "timeout": 5
         }
       ]

@@ -44,6 +44,8 @@ Library/LaunchAgents/io.nettleton.rex-forward-agent.plist
 .config/calendar-cli-mmbundle/config.fish
 # The cfl (Confluence) Claude skill, like its config above.
 .claude/skills/confluence
+# The inbox/outbox skill: the primary user's machines only (the ledger brew installs everywhere).
+.claude/skills/inbox-outbox
 {{- end }}
 
 # Test suite — source-only, never applied to $HOME.
