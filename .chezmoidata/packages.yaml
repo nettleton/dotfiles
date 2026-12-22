@@ -276,6 +276,7 @@ packages:
   alfred:
     - github.com/nettleton/alfred-browser-utils
     - github.com/nettleton/alfred-chrome-incognito
+    - github.com/nettleton/alfred-confluence
     - github.com/nettleton/alfred-elgato-key-light
     - github.com/nettleton/alfred-email-templates
     - github.com/nettleton/alfred-lock-screen
