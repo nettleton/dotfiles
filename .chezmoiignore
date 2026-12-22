@@ -3,6 +3,7 @@ styles.css
 README.md
 CLAUDE.md
 ROADMAP.md
+docs/
 .luarc.json
 .config/swiftbar/openconnectstatus.2m.sh
 # Bytecode from tests importing source scripts; gitignored, but chezmoi
