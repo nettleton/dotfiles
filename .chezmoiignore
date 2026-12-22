@@ -33,6 +33,8 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 .claude/skills/teamcity
 {{- end }}
 {{- if or .is_wife_machine .is_child_machine }}
+# cfl reads the work Confluence: primary user's machines only.
+.config/cfl
 # Rex is set up on the primary user's personal and work machines only.
 .config/rex
 Library/LaunchAgents/io.nettleton.rex-forward-agent.plist
