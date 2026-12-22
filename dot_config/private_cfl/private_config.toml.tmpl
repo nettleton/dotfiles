@@ -2,4 +2,4 @@
 # run chezmoi apply. Don't use cfl auth login/logout; they rewrite this file.
 site  = {{ printf "https://%s.atlassian.net" (.work.companyname | lower) | quote }}
 email = {{ .work.email | quote }}
-token = {{ (onepasswordItemFields "rc5kkzqofhlyipeiqdvubnrxi4").credential.value | quote }}
+token = {{ onepasswordRead "op://ejgx7oyp4hleihspibliwpjtuu/rc5kkzqofhlyipeiqdvubnrxi4/credential" | quote }}
