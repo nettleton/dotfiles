@@ -9,6 +9,9 @@
 {{- if .is_personal_machine -}}
 ssh     {{ $u }}@{{ .work.hostnames.mac_studio }}  Mac Studio
 direct  {{ $u }}@{{ onepasswordRead .op.urls.wl_home_ip }}  Work laptop
+{{- /* aspen: parents' Mac mini, by its Tailscale MagicDNS name (no tailnet
+       name in the repo); the VNC login is its 1Password key's username. */}}
+direct  {{ onepasswordRead .op.urls.aspen_user | trim }}@aspen  Aspen (parents)
 {{ else if .is_work_machine -}}
 {{-   if not (hasPrefix $self .work.hostnames.mac_studio) -}}
 direct  {{ $u }}@{{ .work.hostnames.mac_studio }}  Mac Studio
