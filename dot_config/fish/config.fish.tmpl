@@ -111,6 +111,8 @@ abbr vpn secureclient
 {{ if .is_personal_machine -}}
 abbr wm "sshk -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
 abbr wms "sshk -t -p 22 $WORK_USER@$WORK_MAC_LAPTOP 'exec ssh -t -p 22 $WORK_USER@$WORK_MAC_STUDIO ''exec fish'''"
+# Parents' Mac mini (user and key come from ~/.ssh/config)
+abbr aspen "sshk aspen"
 {{- end }}
 {{ if .is_work_machine -}}
 abbr wm "sshk -t -p 22 $WORK_USER@$WORK_MAC_STUDIO 'exec fish'"

@@ -72,6 +72,14 @@ Host starship.local
   {{- template "1password" }}
 {{ end }}
 {{ if .is_personal_machine }}
+# Parents' Mac mini, for tech support. Reached by its Tailscale MagicDNS short
+# name, so the tailnet name stays out of the repo; the account name is the
+# "username" field on its key's 1Password item. No lend-agent: never forward
+# this Mac's 1Password agent to a machine we don't manage.
+Host aspen
+  User {{ onepasswordRead .op.urls.aspen_user | trim }}
+  IdentityFile ~/.ssh/aspen.pub
+  {{- template "1password" }}
 Host nessie.local
   User {{ .nessieuser }}
   IdentityFile ~/.ssh/nessie.pub
