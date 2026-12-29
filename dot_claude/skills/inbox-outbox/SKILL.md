@@ -21,7 +21,10 @@ All of this lives in the **main checkout**, shared by every worktree.
 
 ## Every output gets a generated event
 
-List every input you used. An input is a path or a reference:
+List every input you used, including every inbox file the work came
+from: an answers file, a list of questions, a pasted thread. An inbox file
+that no output cites never gets processed. An input is a path or a
+reference:
 
 - an inbox file path: `ledger` hashes it and records it the first time;
 - `message-id:<...>` for an email whose Message-ID you know, which still
@@ -67,11 +70,31 @@ The body is the email text in Markdown, ready to send. Use no
 placeholders; if you're missing a fact, ask the user, or leave a clearly
 marked TODO and say so.
 
+### An outbox item (a command to run)
+
+For changes a tool makes to another system (a changeset for a CLI to
+apply), draft a `shell` item; the user approves and runs it:
+
+```bash
+ledger new shell apply-cleanup-batch-1 \
+  --input jira:PROJ-123 \
+  --command "mytool apply --write -" --check "mytool apply -"
+```
+
+Write the body: a short note for the reviewer, then **one** fenced code
+block, which is the command's stdin. Run the dry run yourself with
+`ledger run --check <id>` and fix what it reports. When it's done, tell
+the user they can approve it with `ledger ready <id>` and run it with
+`ledger run <id>`. The run records the output in the item. Never run it
+yourself: a hook blocks `ledger run` without `--check`.
+
 ## What you never do
 
 - **`ledger ready`**: approval is the user's. When a draft is done, tell
   the user its path and that they can approve it with `ledger ready <id>`.
   A hook blocks the command anyway.
+- **`ledger run <id>`**: running a shell item is the user's too. Only
+  `ledger run --check <id>` is yours.
 - **Mark something sent or failed** (`ledger sent` / `ledger failed`)
   unless the user tells you it was sent, or asks you to record it.
 - **Edit or delete inbox files.** Adding a new file to `inbox/` (saving an
@@ -87,6 +110,15 @@ ledger process "$(ledger root)/inbox/2026-12-22-standup.vtt"
 ```
 
 Ask first if it's not clear whether anything is left to do.
+
+Outbox items finish later, when the user sends or runs them. When the user
+says an item was sent, or you read the result of a `ledger run`, process
+the inputs it finished: `ledger trace <item>` shows them. A failed item
+isn't finished until its retry is sent.
+
+`ledger check` warns about inbox files left behind: ones nothing came from
+(cite them, or ask whether to delete them), and ones whose work is all done
+(process them). Run it when you finish a piece of work.
 
 ## Where did this come from?
 
