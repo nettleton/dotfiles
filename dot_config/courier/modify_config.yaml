@@ -1,0 +1,60 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  chezmoi drops the whole line holding that directive, so it has a line of
+  its own.
+
+  ~/.config/courier/config.yaml (courier, nettleton/tap/courier; work desktop
+  only, see .chezmoiignore). A modify_ template: chezmoi passes the current
+  file in as .chezmoi.stdin, and the output replaces it.
+
+  Above the marker line: generic settings, managed here.
+  Below it: the routes (projects: and ignore:), kept from the current file on
+  every apply. They name meetings and repos, which never go in this public
+  repo, so they live only on this Mac. A file without the marker (written by
+  `courier init` or by hand) is kept below it, commented out.
+*/ -}}
+{{- $marker := "# ---- local routes: everything below this line is kept by chezmoi ----" -}}
+# courier: Teams Facilitator notes → Markdown → project inboxes.
+# Managed by chezmoi down to the marker line; edit dot_config/courier/
+# modify_config.yaml in the dotfiles repo instead. Paths may start with ~.
+# Globs use * and ? and ignore case.
+
+# Notes that match no project land here.
+default_inbox: ~/sandbox/inbox
+
+# A project's inbox, relative to its root: the repo's own inbox/ (see the
+# inbox-outbox skill), not courier's default docs/inbox.
+inbox_dir: inbox
+
+# How far back the first sync looks.
+lookback_days: 7
+
+pandoc: pandoc
+
+# client_id defaults to Microsoft Office's public client (what calBuddy uses).
+# Sign in once with 'courier login --account work'.
+accounts:
+  - name: work
+    tenant: organizations
+    browser: open
+
+{{ $marker }}
+{{- if contains $marker .chezmoi.stdin }}
+{{- splitList $marker .chezmoi.stdin | last }}
+{{- else }}
+# Routes for this Mac only; never commit them. The first project whose globs
+# match the meeting's topic (and organizer, if given) gets the note in
+# <root>/inbox. Add an 'ignore:' block here too if needed.
+#
+# projects:
+#   - name: example
+#     root: ~/sandbox/example
+#     topics: ["Example WG*"]
+{{- if .chezmoi.stdin }}
+
+# Previous file, kept by chezmoi when the marker was added (commented out):
+{{- range splitList "\n" (trimSuffix "\n" .chezmoi.stdin) }}
+# {{ . }}
+{{- end }}
+{{- end }}
+{{ end -}}

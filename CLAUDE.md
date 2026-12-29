@@ -128,6 +128,10 @@ Two phases. `run_before_` scripts run before anything is applied (bootstrap only
   `io.nettleton.rex-forward-agent` LaunchAgent (`rex-forward-agent --local`,
   see **1Password prompts where you are**) whenever its plist or the script
   changes; personal/work Macs
+- `run_onchange_after_99-03_load-courier-sync-agent` — bootstraps/reloads the
+  `io.nettleton.courier-sync` LaunchAgent (`courier sync` every 15 minutes,
+  log `~/.local/state/courier/sync.log`) whenever its plist changes; work
+  desktop only (see **courier**)
 
 ### Rex (`dot_config/rex/`, beside kitty)
 [Rex](https://www.superlogical.com/rex/docs/what-is-rex) is a terminal plus multiplexer whose server outlives the app, so sessions can be picked up from another Mac (ssh:// or Tailscale) or from Rex for iOS. It runs beside kitty for now; nothing kitty-specific was removed.
@@ -174,6 +178,11 @@ A per-repo workflow for agent work, on personal/work Macs. The spec and the `led
 - **Hooks** (`code-session-hooks.json`, every Claude Code session, no-ops until `ledger` is installed; found on PATH or at `/opt/homebrew/bin`): PreToolUse blocks `ledger ready` (only a person approves) and edits to existing inbox files; PostToolUse runs `ledger check` on outbox files Claude writes and rejects `derived_from`/`agent` front matter in Hugo `content/` pages.
 - Action items in site pages carry IDs (`(owner: X, due: D, id: a1)`, anchor `#ai-a1`), supported by the per-project Hugo theme.
 - Not yet: delivery (MailMate drafts, Message-IDs); `ledger sent` is recorded by hand.
+
+### courier (`dot_config/courier/`, `nettleton/tap/courier`)
+[courier](https://github.com/nettleton/courier) writes Teams Facilitator Loop notes as Markdown to project inboxes. The brew is on every Mac; the config and the sync agent are on the work desktop only (`is_work_machine` and not `is_laptop`, via `.chezmoiignore`).
+- **`modify_config.yaml`** is a modify template (`chezmoi:modify-template`, no `.tmpl` suffix, so `.chezmoi.stdin` is set). It writes the generic settings (`inbox_dir: inbox`, the repo's own `inbox/` rather than courier's `docs/inbox`; the `work` account) down to a marker line and keeps everything below the marker from the current file. The routes (`projects:`, `ignore:`) go below it: they name meetings and repos, so they're never committed and live only on that Mac. A file without the marker is kept, commented out, below it.
+- **Sync**: the `io.nettleton.courier-sync` LaunchAgent (99-03) runs `courier sync` every 15 minutes. `courier login --account work` (device code) is a one-time manual step; until then each run logs that it isn't signed in.
 
 ### Search (`dot_rgignore`)
 `~/.rgignore` un-ignores `**/docs/emails/` (MailMate exports), `**/inbox/` and `**/outbox/` (each repo's root `inbox/` and `outbox/`, see **Inbox / outbox**, anchored as `/inbox/` and `/outbox/`), all ignored by `~/.gitignore_global`, for ripgrep, which reads it from every parent directory and ranks it above gitignore rules. Claude Code's Grep/Glob run ripgrep, so they see those files in any project under `~`; git and fd don't read it.

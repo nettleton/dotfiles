@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.nettleton.courier-sync</string>
+  <!-- Delivers Teams Facilitator notes to project inboxes every 15 minutes
+       (`courier sync`, routed by ~/.config/courier/config.yaml). Work
+       desktop only. Until courier is installed and `courier login` has run,
+       each run just logs the error. (Re)loaded by
+       run_onchange_after_99-03_load-courier-sync-agent when this file changes. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/courier</string>
+    <string>sync</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>900</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>{{ .chezmoi.homeDir }}/.local/state/courier/sync.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{ .chezmoi.homeDir }}/.local/state/courier/sync.log</string>
+</dict>
+</plist>
