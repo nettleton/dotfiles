@@ -11,10 +11,17 @@
        Until courier is installed and `courier login` has run,
        each run just logs the error. (Re)loaded by
        run_onchange_after_99-03_load-courier-sync-agent when this file changes. -->
+  <!-- Runs a copy of courier at a fixed path, ~/.local/libexec/courier,
+       refreshed (atomically) whenever brew's differs. Full Disk Access,
+       which courier needs to read NotePlan's container, is granted to a
+       command-line tool by path: brew's Cellar path changes with every
+       upgrade, this one doesn't, and the signing certificate stays the same.
+       exec makes courier itself the process macOS checks. -->
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/homebrew/bin/courier</string>
-    <string>sync</string>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>src=/opt/homebrew/bin/courier; dst="$HOME/.local/libexec/courier"; mkdir -p "${dst%/*}"; if ! cmp -s "$src" "$dst"; then cp "$src" "$dst.new" &amp;&amp; mv -f "$dst.new" "$dst"; fi; exec "$dst" sync</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
