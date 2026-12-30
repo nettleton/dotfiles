@@ -44,7 +44,7 @@ for f in "$FIXTURES_DIR"/*.toml; do
   if out="$(cz "$name" apply --dry-run --exclude externals 2>&1)"; then
     pass "profile $name: all applicable templates render"
   else
-    fail "profile $name: render failure — $(printf '%s' "$out" | grep -m1 'chezmoi:' || printf '%s' "$out" | head -1)"
+    fail "profile $name: render failure — $(printf '%s' "$out" | grep 'chezmoi:' | grep -v -m1 'chezmoi: warning:' || printf '%s' "$out" | head -1)"
   fi
 done
 

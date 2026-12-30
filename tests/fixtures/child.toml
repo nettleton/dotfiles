@@ -43,6 +43,8 @@ destDir = "/tmp/chezmoi-render-dest"
   starship_endurance = "op://fixture/starship-endurance/public key"
   nessie_starship = "op://fixture/nessie-starship/public key"
   nessie_endurance = "op://fixture/nessie-endurance/public key"
+  aspen_starship = "op://fixture/aspen-starship/public key"
+  aspen_user = "op://fixture/aspen-starship/username"
   awssaml = "op://fixture/acme/.awssaml.yaml"
 
 [data.work]
