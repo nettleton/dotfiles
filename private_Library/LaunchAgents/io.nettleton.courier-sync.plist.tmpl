@@ -4,9 +4,11 @@
 <dict>
   <key>Label</key>
   <string>io.nettleton.courier-sync</string>
-  <!-- Delivers Teams Facilitator notes to project inboxes every 15 minutes
-       (`courier sync`, routed by ~/.config/courier/config.yaml). Work
-       desktop only. Until courier is installed and `courier login` has run,
+  <!-- Delivers Teams Facilitator notes to project inboxes and NotePlan
+       every 15 minutes (`courier sync`, routed by
+       ~/.config/courier/config.yaml). Work Macs and the personal Mac; each
+       files a Loop version into NotePlan only if no other Mac has yet.
+       Until courier is installed and `courier login` has run,
        each run just logs the error. (Re)loaded by
        run_onchange_after_99-03_load-courier-sync-agent when this file changes. -->
   <key>ProgramArguments</key>

@@ -1,8 +1,9 @@
-{{- if (and (eq .chezmoi.os "darwin") .is_work_machine (not .is_laptop)) -}}
+{{- if (and (eq .chezmoi.os "darwin") (or .is_work_machine .is_personal_machine)) -}}
 #!/bin/bash
 # (Re)load the io.nettleton.courier-sync LaunchAgent, which runs `courier sync`
-# every 15 minutes to deliver Teams Facilitator notes to project inboxes. Work
-# desktop only. Re-runs when the plist changes (hash below).
+# every 15 minutes to deliver Teams Facilitator notes to project inboxes and
+# NotePlan. Work Macs and the personal Mac. Re-runs when the plist changes
+# (hash below).
 #
 # plist fingerprint: {{ include "private_Library/LaunchAgents/io.nettleton.courier-sync.plist.tmpl" | sha256sum }}
 set -uo pipefail

@@ -75,10 +75,11 @@ assert_empty    work     .chezmoiscripts/run_once_after_00-02_configure-remote-a
 assert_nonempty personal .chezmoiscripts/run_onchange_after_99-01_load-brew-update-agent.sh.tmpl
 assert_empty    work     .chezmoiscripts/run_onchange_after_99-01_load-brew-update-agent.sh.tmpl
 assert_empty    wife     .chezmoiscripts/run_onchange_after_99-01_load-brew-update-agent.sh.tmpl
-# courier sync agent loader: work desktop only
+# courier sync agent loader: work Macs and the personal Mac
 assert_nonempty work       .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
-assert_empty    worklaptop .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
-assert_empty    personal   .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
+assert_nonempty worklaptop .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
+assert_nonempty personal   .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
+assert_empty    wife       .chezmoiscripts/run_onchange_after_99-03_load-courier-sync-agent.sh.tmpl
 # preflight runs everywhere (darwin)
 assert_nonempty work     .chezmoiscripts/run_before_01_preflight.sh.tmpl
 fi
@@ -112,12 +113,14 @@ for t in ".config/cfl/config.toml" ".claude/skills/confluence/SKILL.md" \
   assert_managed wife     "$t" no
   assert_managed child    "$t" no
 done
-# courier config + sync agent: work desktop only (routes stay local)
+# courier config + sync agent: work Macs and the personal Mac (routes stay
+# local to each)
 for t in ".config/courier/config.yaml" "Library/LaunchAgents/io.nettleton.courier-sync.plist"; do
   assert_managed work       "$t" yes
-  assert_managed worklaptop "$t" no
-  assert_managed personal   "$t" no
+  assert_managed worklaptop "$t" yes
+  assert_managed personal   "$t" yes
   assert_managed wife       "$t" no
+  assert_managed child      "$t" no
 done
 # courier modify template: chezmoi drops the line holding the
 # chezmoi:modify-template directive, so nothing else may share it (else the

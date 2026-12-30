@@ -24,9 +24,9 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 .config/swiftbar/openconnectstatus.2m.sh
 .config/swiftbar/secureclientstatus.2m.sh
 {{- end }}
-{{- if not (and .is_work_machine (not .is_laptop)) }}
-# courier (Teams Facilitator notes → inboxes): config and sync agent on the
-# work desktop only (the brew installs everywhere).
+{{- if not (or .is_work_machine .is_personal_machine) }}
+# courier (Teams Facilitator notes → inboxes, NotePlan): config and sync agent
+# on the work Macs and the personal Mac (the brew installs everywhere).
 .config/courier
 Library/LaunchAgents/io.nettleton.courier-sync.plist
 {{- end }}

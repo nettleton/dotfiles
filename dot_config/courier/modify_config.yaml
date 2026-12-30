@@ -3,14 +3,15 @@
   chezmoi drops the whole line holding that directive, so it has a line of
   its own.
 
-  ~/.config/courier/config.yaml (courier, nettleton/tap/courier; work desktop
-  only, see .chezmoiignore). A modify_ template: chezmoi passes the current
-  file in as .chezmoi.stdin, and the output replaces it.
+  ~/.config/courier/config.yaml (courier, nettleton/tap/courier; work Macs
+  and the personal Mac, see .chezmoiignore). A modify_ template: chezmoi
+  passes the current file in as .chezmoi.stdin, and the output replaces it.
 
-  Above the marker line: generic settings, managed here.
+  Above the marker line: generic settings, the same on every Mac (NotePlan
+  included), managed here.
   Below it: the routes (projects: and ignore:), kept from the current file on
-  every apply. They name meetings and repos, which never go in this public
-  repo, so they live only on this Mac. A file without the marker (written by
+  every apply. They name meetings and local sandboxes, which never go in
+  this public repo, so each Mac keeps its own. A file without the marker (written by
   `courier init` or by hand) is kept below it, commented out.
 */ -}}
 {{- $marker := "# ---- local routes: everything below this line is kept by chezmoi ----" -}}
@@ -48,7 +49,7 @@ noteplan:
 {{- if contains $marker .chezmoi.stdin }}
 {{- splitList $marker .chezmoi.stdin | last }}
 {{- else }}
-# Routes for this Mac only; never commit them. The first project whose globs
+# Routes for this Mac only (each Mac has its own); never commit them. The first project whose globs
 # match the meeting's topic (and organizer, if given) gets the note in
 # <root>/inbox. Add an 'ignore:' block here too if needed.
 #
