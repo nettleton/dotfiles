@@ -38,6 +38,12 @@ accounts:
     tenant: organizations
     browser: open
 
+# Also add each Facilitator note to its NotePlan meeting note (courier 0.2.0+),
+# as a '## Facilitator Notes' section at the bottom. notes_dir defaults to
+# NotePlan 3's Notes folder; folder is where the meeting notes live.
+noteplan:
+  folder: "30 - Resources/01 - Diary"
+
 {{ $marker }}
 {{- if contains $marker .chezmoi.stdin }}
 {{- splitList $marker .chezmoi.stdin | last }}
