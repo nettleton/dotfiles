@@ -11,6 +11,10 @@ pipx = "latest"
 # config). Do NOT add [settings.url_replacements] here: mise doesn't merge tables
 # across files, so this file's table would replace that one wholesale.
 
+# oci:: includes (conf.d/o11y-rs.toml pins o11y-rs that way) are experimental.
+[settings]
+experimental = true
+
 # The work config skips Go toolchain checksums; the Artifactory Go mirror serves
 # the .sha256 files, so keep verification on.
 [settings.go]

@@ -11,6 +11,7 @@ alias e="code"
 alias h="cd ~"
 alias l="eza --git --icons -alh"
 alias vi="nvim"
+alias o11y="o11y-rs"  # o11y-rs replaced the Go o11y CLI (work machines)
 
 eval "$(mise activate zsh)"
 # 1Password shell plugins (brew, etc.)

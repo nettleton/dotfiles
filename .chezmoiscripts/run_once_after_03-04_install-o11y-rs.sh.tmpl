@@ -1,0 +1,27 @@
+{{- if .is_work_machine -}}
+#!/bin/bash
+# Install o11y-rs (the o11y CLI) from the pin in ~/.config/mise/conf.d/o11y-rs.toml,
+# move the pin to the newest signed release, and remove the Go o11y it replaces.
+# Runs after 02-03_configure-mise. Must NOT call chezmoi. Exits nonzero on failure
+# so this run is NOT recorded and retries on the next apply.
+set -euo pipefail
+export PATH="/opt/homebrew/bin:$HOME/.local/share/mise/shims:$PATH"
+cd "$HOME"   # use the global pin, not a project's
+
+if ! command -v mise >/dev/null; then
+  echo "o11y-rs: mise not installed; will retry on next apply" >&2
+  exit 1
+fi
+
+# Plain `mise install` takes the pinned version; naming http:o11y-rs asks for
+# @latest, which an http: tool can't resolve.
+mise install
+O11Y_NO_UPDATE_CHECK=1 mise exec -- o11y-rs upgrade --yes
+
+# The Go o11y (opi-flightsql-client) shares o11y-rs's cluster list and keychain
+# credentials, so removing it keeps every login.
+go_o11y='go:github.{{ .work.domain }}/development/opi-flightsql-client/cmd/o11y'
+if mise ls --installed "$go_o11y" 2>/dev/null | grep -q .; then
+  mise uninstall --all "$go_o11y"
+fi
+{{- end -}}

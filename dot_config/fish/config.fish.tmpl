@@ -98,6 +98,12 @@ abbr clc "clear"
 
 abbr vi "nvim"
 abbr e "code"
+{{- if .is_work_machine }}
+
+# o11y-rs replaced the Go o11y CLI; same subcommands and flags.
+abbr o11y "o11y-rs"
+{{- end }}
+
 abbr cs "code-session"
 abbr csx "code-session-close"
 

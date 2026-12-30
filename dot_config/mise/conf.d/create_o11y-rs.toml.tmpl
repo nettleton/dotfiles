@@ -1,0 +1,6 @@
+# o11y-rs, the o11y CLI, pinned to a signed release's mise config by digest.
+# chezmoi writes this file only if it is missing (create_): `o11y-rs upgrade`
+# moves the digest, and apply must not move it back. Seed digest: 0.3.2.
+include = [
+  "oci::mw-docker.repositories.{{ .work.domain }}/streaming-datalake/o11y-rs-mise@sha256:8d5d3863b48e62766ca1f526cb5b1cc1a721823969fbc7086ec71343359d2d1b",
+]

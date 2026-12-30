@@ -31,6 +31,8 @@ Library/LaunchAgents/io.nettleton.brew-update.plist
 Library/LaunchAgents/io.nettleton.courier-sync.plist
 {{- end }}
 {{- if not .is_work_machine }}
+# o11y-rs is pinned from the work registry (03-04_install-o11y-rs installs it).
+.config/mise/conf.d/o11y-rs.toml
 .config/fish/functions/awslogin.fish
 .config/fish/functions/secureclient.fish
 .config/fish/functions/openconnectclient.fish

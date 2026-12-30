@@ -11,6 +11,9 @@ alias e="code"
 alias h="cd ~"
 alias l="eza --git --icons -alh"
 alias vi="nvim"
+{{- if .is_work_machine }}
+alias o11y="o11y-rs"  # o11y-rs replaced the Go o11y CLI
+{{- end }}
 
 eval "$(mise activate bash)"
 
