@@ -20,8 +20,14 @@
 # modify_config.yaml in the dotfiles repo instead. Paths may start with ~.
 # Globs use * and ? and ignore case.
 
+{{- if .is_personal_machine }}
+# Notes that match no project go into NotePlan only: this Mac has no project
+# repos to route them to (none: no inbox files).
+default_inbox: none
+{{- else }}
 # Notes that match no project land here.
 default_inbox: ~/sandbox/inbox
+{{- end }}
 
 # A project's inbox, relative to its root: the repo's own inbox/ (see the
 # inbox-outbox skill), not courier's default docs/inbox.

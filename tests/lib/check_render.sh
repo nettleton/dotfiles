@@ -128,5 +128,11 @@ done
 cz_out="$(cz work cat "$workdir/work-dest/.config/courier/config.yaml" 2>/dev/null | head -1)"
 [[ "$cz_out" == "# courier:"* ]] && pass "courier config.yaml renders from its header" \
   || fail "courier config.yaml starts with '$cz_out' (template comment leaked?)"
+# The personal Mac has no project repos: unrouted notes go to NotePlan only.
+for m in work personal; do
+  got="$(cz "$m" cat "$workdir/$m-dest/.config/courier/config.yaml" 2>/dev/null | grep '^default_inbox:')"
+  want="default_inbox: ~/sandbox/inbox"; [[ $m == personal ]] && want="default_inbox: none"
+  [[ "$got" == "$want" ]] && pass "courier $m: $want" || fail "courier $m: got '$got', want '$want'"
+done
 
 summary_exit
